@@ -18,6 +18,13 @@ internal sealed class TrayApp : ApplicationContext
     private readonly SpotifyPlayer? _spotify;
     private readonly Equalizer? _eq = Equalizer.Find(); // menu shown only when Equalizer APO is installed
     private readonly ToolStripMenuItem _eqItem = new("Equalizer");
+    // The NVIDIA driver's Max Frame Rate (FrameCap); shown once the driver answers.
+    private readonly ToolStripMenuItem _capItem = new("Frame rate cap")
+    {
+        Visible = false,
+        ToolTipText = "Caps every game's frame rate in the NVIDIA driver (the Control Panel's Max Frame Rate). A few frames under "
+            + "the display's refresh rate keeps G-SYNC working and avoids V-Sync's extra lag. Stays set after the app closes.",
+    };
     private readonly SynchronizationContext _ui;
     private readonly NotifyIcon _tray;
     private readonly ToolStripMenuItem _statusItem = new() { Enabled = false };
@@ -71,6 +78,13 @@ internal sealed class TrayApp : ApplicationContext
         _spotifyItem.DropDownOpening += (_, _) => BuildSpotifyMenu();
         _eqItem.DropDownItems.Add("…"); // rebuilt each time it opens (BuildEqualizerMenu)
         _eqItem.DropDownOpening += (_, _) => BuildEqualizerMenu();
+        _capItem.DropDownItems.Add("…"); // rebuilt each time it opens (BuildCapMenu)
+        _capItem.DropDownOpening += (_, _) => BuildCapMenu();
+        _ = Task.Run(FrameCap.Get).ContinueWith(t => _ui.Post(_ =>
+        {
+            _capItem.Visible = t.Result is not null;
+            _capItem.Text = CapLabel(t.Result);
+        }, null), TaskScheduler.Default);
         _eqItem.Visible = _eq is not null;
         if (_eq is not null)
         {
@@ -114,6 +128,7 @@ internal sealed class TrayApp : ApplicationContext
             _betaItem,
             _relayItem,
             _pcLoadItem,
+            _capItem,
             _eqItem,
             _oldHelperItem,
             new ToolStripSeparator(),
@@ -181,6 +196,30 @@ internal sealed class TrayApp : ApplicationContext
         }
         _library.Activate();
     }
+
+    private static string CapLabel(int? fps) => fps is > 0 ? $"Frame rate cap: {fps} fps" : "Frame rate cap: off";
+
+    // Off, 3 frames under the fastest display's refresh rate (237 fps on a 240 Hz monitor), and any other value set in
+    // the NVIDIA Control Panel, read fresh from the driver each time.
+    private void BuildCapMenu()
+    {
+        var current = FrameCap.Get();
+        _capItem.Text = CapLabel(current);
+        var items = _capItem.DropDownItems;
+        items.Clear();
+        var hz = FrameCap.FastestDisplayHz();
+        var underRefresh = hz > 30 ? hz - 3 : 0;
+        items.Add(CapChoice("Off", 0, current));
+        if (underRefresh > 0) items.Add(CapChoice($"{underRefresh} fps (3 under your {hz} Hz display)", underRefresh, current));
+        if (current is > 0 && current != underRefresh) items.Add(CapChoice($"{current} fps (set in the NVIDIA Control Panel)", current.Value, current));
+    }
+
+    private ToolStripMenuItem CapChoice(string text, int fps, int? current) => new(text, null, (_, _) =>
+    {
+        if (!FrameCap.Set(fps))
+            _tray.ShowBalloonTip(5000, AppInfo.Name, "Couldn't change the NVIDIA frame rate cap. The log says why.", ToolTipIcon.Warning);
+        _capItem.Text = CapLabel(FrameCap.Get());
+    }) { Checked = current == fps };
 
     /// <summary>The mouse shortcut: opens the Library from anywhere, or minimizes it when it's already the window in front.
     /// The hook's input doesn't give this app the right to come to the front, so it's brought there explicitly.</summary>

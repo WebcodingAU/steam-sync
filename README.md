@@ -196,6 +196,17 @@ pinned hash and shipped with their licence. The tray app asks the helper over it
 the helper is installed for this alone (`install` with no config; `Relay = 0` in its service's `Parameters` key).
 `GamingEnjoyerRelay.exe cpu-temp [n]` (as administrator) prints the reading.
 
+## Frame rate cap
+
+Tray → **Frame rate cap** sets the NVIDIA driver's own **Max Frame Rate**: the Control Panel's Manage 3D settings →
+Global settings value, which holds every game to it (`FrameCap.cs`, through NVAPI's driver settings).
+- The choices are **Off**, and 3 frames under the fastest display's refresh rate (237 fps on a 240 Hz monitor). That keeps
+  G-SYNC working and avoids V-Sync's extra lag. A value set in the Control Panel shows as a third choice.
+- Nothing is injected into the game, so anti-cheat has nothing to object to and RivaTuner isn't needed.
+- It needs no administrator rights. It stays set after the app closes or the PC restarts, until it's changed back.
+- A game whose own NVIDIA profile sets a different Max Frame Rate keeps that one, as in the Control Panel.
+- The menu shows only with an NVIDIA GPU and driver.
+
 ## Old ping helper
 
 Live ping (0.4.0-beta.6 to beta.17) has been removed. Its ping helper was a Windows service in
