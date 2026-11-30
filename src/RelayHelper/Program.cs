@@ -32,7 +32,7 @@ internal static class Program
     private const string Description = "Runs the Gaming Enjoyer game relay: a WireGuard tunnel to your own server that carries only the "
         + "game servers you switch on in the Gaming Enjoyer app. Also reads the CPU temperature through PawnIO when you turn that on.";
     private static readonly string[] Payload = ["GamingEnjoyerRelay.exe", "wireguard.dll", "wireguard-nt-LICENSE.txt",
-        @"pawnio\AMDFamily17.bin", @"pawnio\IntelMSR.bin", @"pawnio\COPYING.txt", @"pawnio\README.txt"];
+        @"pawnio\AMDFamily17.bin", @"pawnio\IntelMSR.bin", @"pawnio\LpcIO.bin", @"pawnio\COPYING.txt", @"pawnio\README.txt"];
 
     public static string Version { get; } =
         Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";

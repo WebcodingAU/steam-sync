@@ -243,6 +243,13 @@ internal sealed class TrayApp : ApplicationContext
         if ((bool?)fans["available"] != true)
         {
             items.Add(new ToolStripMenuItem($"Fan control isn't available: {fans["state"]}") { Enabled = false });
+            // Helper 1.3.0 was installed without LpcIO.bin; the packaged helper (1.3.1+) copies it.
+            if (_relay.HelperOutdated)
+                items.Add(new ToolStripMenuItem("Update relay helper (one administrator prompt)", null, async (_, _) =>
+                {
+                    var problem = await GameRelay.InstallHelperAsync();
+                    if (!string.IsNullOrEmpty(problem)) _tray.ShowBalloonTip(5000, AppInfo.Name, problem, ToolTipIcon.Warning);
+                }));
             return;
         }
         var followsCpu = (string?)fans["mode"] == "cpu";
