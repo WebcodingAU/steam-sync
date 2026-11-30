@@ -72,6 +72,8 @@
   <ItemGroup>
     <None Include="$(PawnIoModulesDir)\AMDFamily17.bin" Link="pawnio\AMDFamily17.bin" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="$(PawnIoModulesDir)\IntelMSR.bin" Link="pawnio\IntelMSR.bin" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- The fan controller (FanChip): Super I/O port access. -->
+    <None Include="$(PawnIoModulesDir)\LpcIO.bin" Link="pawnio\LpcIO.bin" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="$(PawnIoModulesDir)\COPYING" Link="pawnio\COPYING.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="pawnio-README.txt" Link="pawnio\README.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>

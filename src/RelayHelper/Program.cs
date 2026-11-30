@@ -61,6 +61,8 @@ internal static class Program
                 return 0;
             case "cpu-temp":
                 return RequireAdmin() ?? CpuTemp(args.Length > 1 && int.TryParse(args[1], out var n) ? Math.Clamp(n, 1, 3600) : 5);
+            case "fans":
+                return RequireAdmin() ?? Fans(args.Length > 1 && int.TryParse(args[1], out var f) ? Math.Clamp(f, 1, 600) : 3);
             case "duplicate-test" when args.Length > 1:
                 return DuplicateTest(args[1]);
             default:
@@ -122,6 +124,26 @@ internal static class Program
         {
             var (c, state) = sensor.Read();
             Console.WriteLine($"{DateTime.Now:HH:mm:ss} {(c is { } x ? $"{x:0.0} °C" : "no reading")} ({state})");
+            Thread.Sleep(1000);
+        }
+        return 0;
+    }
+
+    /// <summary>fans [seconds] (as administrator): finds the fan controller and prints each header's speed and duty with the
+    /// CPU temperature, once a second. Only reads; nothing is changed.</summary>
+    private static int Fans(int count)
+    {
+        using var chip = FanChip.Open(out var state);
+        Console.WriteLine($"Fan controller: {state}");
+        if (chip is null) return 1;
+        using var sensor = new CpuSensor();
+        for (var i = 0; i < count; i++)
+        {
+            var (c, _) = sensor.Read();
+            var fans = chip.Read();
+            var line = string.Join(", ", fans.Select((f, n) => (f, n)).Where(x => x.f.Rpm > 0 || x.n < 2)
+                .Select(x => $"{FanChip.FanNames[x.n]} {x.f.Rpm} rpm {x.f.Duty}%{(chip.IsManual(x.n) ? " (manual)" : "")}"));
+            Console.WriteLine($"{DateTime.Now:HH:mm:ss} CPU {(c is { } t ? $"{t:0.0} °C" : "?")}: {line}");
             Thread.Sleep(1000);
         }
         return 0;
