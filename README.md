@@ -208,6 +208,23 @@ Global settings value, which holds every game to it (`FrameCap.cs`, through NVAP
 - A game whose own NVIDIA profile sets a different Max Frame Rate keeps that one, as in the Control Panel.
 - The menu shows only with an NVIDIA GPU and driver.
 
+## Case fans
+
+Tray → **Case fans** → **Follow the CPU temperature** makes the case fans speed up when the CPU heats up. The BIOS
+drives them from the motherboard's temperature, so they stay slow in a game. The relay helper does it (`CaseFans.cs`,
+`FanChip.cs`), because the fan controller needs administrator rights: it reaches the Nuvoton NCT6687D on MSI boards up
+to the 600 series through PawnIO's LpcIO module.
+- Every system fan header with a fan follows the curve: 40% up to 50°C, 50% at 60°C, 65% at 70°C, 80% at 75°C, and
+  100% from 80°C. The CPU fan and pump headers stay with the BIOS.
+- The fans rise quickly (20% a second) and fall slowly (3% a second). They never go below 35%, and run at full speed if
+  the CPU temperature can't be read for 5 seconds.
+- Manual control is re-applied if the board takes it back after sleep.
+- **BIOS controls them**, stopping the helper, or Windows shutting down hands every header back exactly as the BIOS
+  had it. The choice is kept, so the helper resumes it at startup.
+- An older helper shows **Add fan control**, which installs the packaged one (one UAC prompt).
+- `GamingEnjoyerRelay fans [seconds]` (as administrator) only reads each header's speed and duty.
+  `case-fans-test [seconds]` runs the curve for that long, then hands the fans back.
+
 ## Old ping helper
 
 Live ping (0.4.0-beta.6 to beta.17) has been removed. Its ping helper was a Windows service in

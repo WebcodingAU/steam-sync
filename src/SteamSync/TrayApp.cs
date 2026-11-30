@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
+using System.Text.Json.Nodes;
 
 namespace SteamSync;
 
@@ -19,6 +20,13 @@ internal sealed class TrayApp : ApplicationContext
     private readonly Equalizer? _eq = Equalizer.Find(); // menu shown only when Equalizer APO is installed
     private readonly ToolStripMenuItem _eqItem = new("Equalizer");
     // The NVIDIA driver's Max Frame Rate (FrameCap); shown once the driver answers.
+    // Case fans on the CPU temperature (the relay helper's CaseFans); shown when the helper is installed.
+    private readonly ToolStripMenuItem _caseFansItem = new("Case fans")
+    {
+        Visible = false,
+        ToolTipText = "The BIOS runs the case fans from the motherboard's temperature, so they stay slow while the CPU heats up in a "
+            + "game. This makes them follow the CPU's temperature instead. The CPU fan and pump stay with the BIOS.",
+    };
     private readonly ToolStripMenuItem _capItem = new("Frame rate cap")
     {
         Visible = false,
@@ -78,6 +86,9 @@ internal sealed class TrayApp : ApplicationContext
         _spotifyItem.DropDownOpening += (_, _) => BuildSpotifyMenu();
         _eqItem.DropDownItems.Add("…"); // rebuilt each time it opens (BuildEqualizerMenu)
         _eqItem.DropDownOpening += (_, _) => BuildEqualizerMenu();
+        _caseFansItem.DropDownItems.Add("…"); // rebuilt each time it opens (BuildCaseFansMenu)
+        _caseFansItem.DropDownOpening += async (_, _) => await BuildCaseFansMenuAsync();
+        _ = RelayClient.SendAsync(new JsonObject { ["cmd"] = "fans" }).ContinueWith(t => _ui.Post(_ => ShowCaseFans(t.Result), null), TaskScheduler.Default);
         _capItem.DropDownItems.Add("…"); // rebuilt each time it opens (BuildCapMenu)
         _capItem.DropDownOpening += (_, _) => BuildCapMenu();
         _ = Task.Run(FrameCap.Get).ContinueWith(t => _ui.Post(_ =>
@@ -129,6 +140,7 @@ internal sealed class TrayApp : ApplicationContext
             _relayItem,
             _pcLoadItem,
             _capItem,
+            _caseFansItem,
             _eqItem,
             _oldHelperItem,
             new ToolStripSeparator(),
@@ -196,6 +208,62 @@ internal sealed class TrayApp : ApplicationContext
         }
         _library.Activate();
     }
+
+    // The helper's "fans" reply: the menu shows once the helper answers; its label says what the case fans follow.
+    private void ShowCaseFans(JsonObject? reply)
+    {
+        _caseFansItem.Visible = reply is not null;
+        var fans = reply?["fans"] as JsonObject;
+        _caseFansItem.Text = fans is null ? "Case fans" : (string?)fans["mode"] == "cpu" ? "Case fans: follow the CPU" : "Case fans: BIOS";
+    }
+
+    private async Task BuildCaseFansMenuAsync()
+    {
+        var items = _caseFansItem.DropDownItems;
+        items.Clear();
+        items.Add(new ToolStripMenuItem("Checking…") { Enabled = false });
+        var reply = await RelayClient.SendAsync(new JsonObject { ["cmd"] = "fans" });
+        ShowCaseFans(reply);
+        items.Clear();
+        if (reply is null)
+        {
+            items.Add(new ToolStripMenuItem("The relay helper isn't answering") { Enabled = false });
+            return;
+        }
+        if (reply["fans"] is not JsonObject fans)
+        {
+            // A helper from before fan control: the packaged one has it.
+            items.Add(new ToolStripMenuItem("Add fan control (one administrator prompt)", null, async (_, _) =>
+            {
+                var problem = await GameRelay.InstallHelperAsync();
+                if (!string.IsNullOrEmpty(problem)) _tray.ShowBalloonTip(5000, AppInfo.Name, problem, ToolTipIcon.Warning);
+            }));
+            return;
+        }
+        if ((bool?)fans["available"] != true)
+        {
+            items.Add(new ToolStripMenuItem($"Fan control isn't available: {fans["state"]}") { Enabled = false });
+            return;
+        }
+        var followsCpu = (string?)fans["mode"] == "cpu";
+        items.Add(CaseFanChoice("Follow the CPU temperature", "cpu", followsCpu));
+        items.Add(CaseFanChoice("BIOS controls them", "bios", !followsCpu));
+        if (fans["error"] is { } error) items.Add(new ToolStripMenuItem($"Stopped: {error}") { Enabled = false });
+        items.Add(new ToolStripSeparator());
+        foreach (var header in fans["headers"] as JsonArray ?? [])
+        {
+            var who = (bool?)header!["driven"] == true ? " (following the CPU)" : " (BIOS)";
+            items.Add(new ToolStripMenuItem($"{header["name"]}: {(int?)header["rpm"]:N0} rpm, {header["duty"]}%{who}") { Enabled = false });
+        }
+    }
+
+    private ToolStripMenuItem CaseFanChoice(string text, string mode, bool chosen) => new(text, null, async (_, _) =>
+    {
+        var reply = await RelayClient.SendAsync(new JsonObject { ["cmd"] = "case_fans", ["mode"] = mode });
+        if (reply is null || (bool?)reply["ok"] != true)
+            _tray.ShowBalloonTip(5000, AppInfo.Name, $"Couldn't change the case fans: {reply?["error"] ?? "the relay helper isn't answering"}", ToolTipIcon.Warning);
+        ShowCaseFans(reply);
+    }) { Checked = chosen };
 
     private static string CapLabel(int? fps) => fps is > 0 ? $"Frame rate cap: {fps} fps" : "Frame rate cap: off";
 

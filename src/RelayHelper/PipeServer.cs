@@ -17,6 +17,9 @@ namespace RelayHelper;
 /// config has a [GamingEnjoyer] DuplicateEndpoint</item>
 /// <item><c>{"cmd":"sensors"}</c>: the reply also carries cpu_temp_c (°C or null) and cpu_temp_state ("ok", or why
 /// there's no reading) from PawnIO (CpuSensor). PawnIO is only touched once this has been asked for.</item>
+/// <item><c>{"cmd":"fans"}</c>: the reply also carries fans (CaseFans.Status: available, state, mode, error, headers).</item>
+/// <item><c>{"cmd":"case_fans","mode":"cpu"}</c> or <c>"bios"</c>: case fans follow the CPU temperature, or go back
+/// to the BIOS; the reply carries fans too.</item>
 /// </list>
 /// Every reply: ok, error, version, relay_configured, up, routes, handshake_age_s, rx, tx, relay, endpoint,
 /// duplicate_available, duplicate, paths (per connection: name, phone, sent, received, quiet_s). Without a relay config
@@ -32,17 +35,19 @@ internal sealed class PipeServer : IDisposable
     private readonly Tunnel? _tunnel;
     private readonly RelayConfig? _config;
     private readonly CpuSensor _cpu;
+    private readonly CaseFans _caseFans;
     private readonly string _version;
     private readonly CancellationTokenSource _stop = new();
     private readonly object _duplicateGate = new();
     private Duplicator? _duplicator;
     private int _clients;
 
-    public PipeServer(Tunnel? tunnel, RelayConfig? config, CpuSensor cpu, string version)
+    public PipeServer(Tunnel? tunnel, RelayConfig? config, CpuSensor cpu, CaseFans caseFans, string version)
     {
         _tunnel = tunnel;
         _config = config;
         _cpu = cpu;
+        _caseFans = caseFans;
         _version = version;
     }
 
@@ -115,6 +120,7 @@ internal sealed class PipeServer : IDisposable
     {
         string? error = null;
         (double? Celsius, string State)? cpu = null;
+        JsonObject? fans = null;
         try
         {
             var request = JsonNode.Parse(line) as JsonObject ?? throw new FormatException("not a JSON object");
@@ -124,6 +130,13 @@ internal sealed class PipeServer : IDisposable
                     break;
                 case "sensors":
                     cpu = _cpu.Read();
+                    break;
+                case "fans":
+                    fans = _caseFans.Status();
+                    break;
+                case "case_fans":
+                    _caseFans.SetMode((string?)request["mode"] ?? "");
+                    fans = _caseFans.Status();
                     break;
                 case "up":
                     var tunnel = Relay;
@@ -177,6 +190,7 @@ internal sealed class PipeServer : IDisposable
             reply["cpu_temp_c"] = c.Celsius is { } x ? Math.Round(x, 1) : null;
             reply["cpu_temp_state"] = c.State;
         }
+        if (fans is not null) reply["fans"] = fans;
         return reply;
     }
 
