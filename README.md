@@ -200,8 +200,8 @@ the helper is installed for this alone (`install` with no config; `Relay = 0` in
 
 Tray → **Frame rate cap** sets the NVIDIA driver's own **Max Frame Rate**: the Control Panel's Manage 3D settings →
 Global settings value, which holds every game to it (`FrameCap.cs`, through NVAPI's driver settings).
-- The choices are **Off**, **180 fps** (less work for the CPU and GPU, so heavy games run cooler), and 3 frames under the
-  fastest display's refresh rate (237 fps on a 240 Hz monitor). The last one keeps
+- The choices are **Off**, **180 fps** (less work for the CPU and GPU, so heavy games run cooler), and 5 frames under the
+  fastest display's refresh rate (235 fps on a 240 Hz monitor; with frame generation a 3-frame margin still let a one-second stretch reach 240). The last one keeps
   G-SYNC working and avoids V-Sync's extra lag. A value set in the Control Panel shows as a third choice.
 - Nothing is injected into the game, so anti-cheat has nothing to object to and RivaTuner isn't needed.
 - It needs no administrator rights. It stays set after the app closes or the PC restarts, until it's changed back.
