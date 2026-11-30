@@ -199,8 +199,10 @@ internal sealed class TrayApp : ApplicationContext
 
     private static string CapLabel(int? fps) => fps is > 0 ? $"Frame rate cap: {fps} fps" : "Frame rate cap: off";
 
-    // Off, 3 frames under the fastest display's refresh rate (237 fps on a 240 Hz monitor), and any other value set in
-    // the NVIDIA Control Panel, read fresh from the driver each time.
+    // Off, 3 frames under the fastest display's refresh rate (237 fps on a 240 Hz monitor), 180 fps to give the CPU and
+    // GPU less work (heavy games such as Death Stranding 2 run cooler), and any other value set in the NVIDIA Control
+    // Panel, read fresh from the driver each time.
+    private const int LighterCap = 180;
     private void BuildCapMenu()
     {
         var current = FrameCap.Get();
@@ -211,7 +213,9 @@ internal sealed class TrayApp : ApplicationContext
         var underRefresh = hz > 30 ? hz - 3 : 0;
         items.Add(CapChoice("Off", 0, current));
         if (underRefresh > 0) items.Add(CapChoice($"{underRefresh} fps (3 under your {hz} Hz display)", underRefresh, current));
-        if (current is > 0 && current != underRefresh) items.Add(CapChoice($"{current} fps (set in the NVIDIA Control Panel)", current.Value, current));
+        if (LighterCap < underRefresh) items.Add(CapChoice($"{LighterCap} fps (less work, runs cooler)", LighterCap, current));
+        if (current is > 0 && current != underRefresh && current != LighterCap)
+            items.Add(CapChoice($"{current} fps (set in the NVIDIA Control Panel)", current.Value, current));
     }
 
     private ToolStripMenuItem CapChoice(string text, int fps, int? current) => new(text, null, (_, _) =>
