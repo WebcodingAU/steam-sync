@@ -25,7 +25,8 @@ internal sealed class TrayApp : ApplicationContext
     {
         Visible = false,
         ToolTipText = "The BIOS runs the case fans from the motherboard's temperature, so they stay slow while the CPU heats up in a "
-            + "game. This makes them follow the CPU's temperature instead. The CPU fan and pump stay with the BIOS.",
+            + "game. This makes them follow the CPU's temperature instead. From 80°C every fan runs at 100%, the CPU fan and pump too; "
+            + "below that the CPU fan and pump stay with the BIOS.",
     };
     private readonly ToolStripMenuItem _capItem = new("Frame rate cap")
     {
@@ -259,7 +260,7 @@ internal sealed class TrayApp : ApplicationContext
         items.Add(new ToolStripSeparator());
         foreach (var header in fans["headers"] as JsonArray ?? [])
         {
-            var who = (bool?)header!["driven"] == true ? " (following the CPU)" : " (BIOS)";
+            var who = (bool?)header!["full"] == true ? " (100%: CPU at 80°C)" : (bool?)header["driven"] == true ? " (following the CPU)" : " (BIOS)";
             items.Add(new ToolStripMenuItem($"{header["name"]}: {(int?)header["rpm"]:N0} rpm, {header["duty"]}%{who}") { Enabled = false });
         }
     }

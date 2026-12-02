@@ -62,7 +62,7 @@ internal static class Program
             case "cpu-temp":
                 return RequireAdmin() ?? CpuTemp(args.Length > 1 && int.TryParse(args[1], out var n) ? Math.Clamp(n, 1, 3600) : 5);
             case "case-fans-test":
-                return RequireAdmin() ?? CaseFansTest(args.Length > 1 && int.TryParse(args[1], out var s) ? Math.Clamp(s, 5, 600) : 30);
+                return RequireAdmin() ?? CaseFansTest(args.Length > 1 && int.TryParse(args[1], out var s) ? Math.Clamp(s, 5, 600) : 30, args.Contains("--simulate"));
             case "fans":
                 return RequireAdmin() ?? Fans(args.Length > 1 && int.TryParse(args[1], out var f) ? Math.Clamp(f, 1, 600) : 3);
             case "duplicate-test" when args.Length > 1:
@@ -152,28 +152,31 @@ internal static class Program
     }
 
     /// <summary>case-fans-test [seconds] (as administrator): runs the case fans on the CPU temperature for that long,
-    /// printing what they do every 2 seconds, then hands them back to the BIOS and prints that too. Nothing is kept.</summary>
-    private static int CaseFansTest(int seconds)
+    /// printing what they do every 2 seconds, then hands them back to the BIOS and prints that too. Nothing is kept.
+    /// With --simulate the CPU "reads" 82 °C for the first half and 70 °C for the second, to try the all-fans rule.</summary>
+    private static int CaseFansTest(int seconds, bool simulate)
     {
         using var cpu = new CpuSensor();
-        var fans = new CaseFans(cpu);
+        var started = DateTime.UtcNow;
+        var fans = new CaseFans(cpu, simulate ? () => (DateTime.UtcNow - started).TotalSeconds < seconds / 2.0 ? 82 : 70 : null);
         fans.SetMode(CaseFans.FollowCpu, keep: false);
         fans.Start();
         for (var t = 0; t < seconds; t += 2)
         {
             Thread.Sleep(2000);
-            Console.WriteLine($"{DateTime.Now:HH:mm:ss} CPU {cpu.Read().Celsius:0.0} °C: {Describe(fans.Status())}");
+            var shown = simulate ? ((DateTime.UtcNow - started).TotalSeconds < seconds / 2.0 ? "82 (simulated)" : "70 (simulated)") : $"{cpu.Read().Celsius:0.0}";
+            Console.WriteLine($"{DateTime.Now:HH:mm:ss} CPU {shown} °C: {Describe(fans.Status())}");
         }
         fans.Dispose();
         using var check = FanChip.Open(out _);
         var after = check?.Read();
         Console.WriteLine("Handed back to the BIOS: " + (check is null || after is null ? "couldn't check"
-            : string.Join(", ", Enumerable.Range(2, 6).Where(f => after[f].Rpm > 0).Select(f => $"{FanChip.FanNames[f]} {after[f].Rpm} rpm {after[f].Duty}% manual={check.IsManual(f)}"))));
+            : string.Join(", ", Enumerable.Range(0, 8).Where(f => after[f].Rpm > 0).Select(f => $"{FanChip.FanNames[f]} {after[f].Rpm} rpm {after[f].Duty}% manual={check.IsManual(f)}"))));
         return 0;
 
         static string Describe(System.Text.Json.Nodes.JsonObject status) =>
             $"mode {status["mode"]}, " + string.Join(", ", (status["headers"] as System.Text.Json.Nodes.JsonArray ?? [])
-                .Select(h => $"{h!["name"]} {h["rpm"]} rpm {h["duty"]}%{((bool?)h["driven"] == true ? "*" : "")}")) + (status["error"] is { } e ? $" (error: {e})" : "");
+                .Select(h => $"{h!["name"]} {h["rpm"]} rpm {h["duty"]}%{((bool?)h["driven"] == true ? "*" : (bool?)h["full"] == true ? "!" : "")}")) + (status["error"] is { } e ? $" (error: {e})" : "");
     }
 
     private static int Install(string? clientConfig)

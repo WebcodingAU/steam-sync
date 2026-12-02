@@ -7,13 +7,15 @@ namespace RelayHelper;
 /// <summary>
 /// Case fans that follow the CPU's temperature. The BIOS drives the system fan headers from the motherboard's own
 /// temperature, so they stay slow while the CPU heats up in a game; with this on, every system fan header that has a fan
-/// (System fan 1-6, never the CPU fan or pump headers, which stay with the BIOS) follows <see cref="Curve"/> instead.
+/// (System fan 1-6) follows <see cref="Curve"/> instead. The CPU fan and pump headers stay with the BIOS, except that
+/// from 80 °C every fan runs flat out: the case fans by the curve (straight to 100%), and the CPU fan and pump are taken
+/// to 100% until the CPU is back under 76 °C, then handed back to the BIOS (the gap stops them flicking at the line).
 /// <para>
 /// Once a second: the CPU temperature (CpuSensor) gives a target duty from the curve. The fans rise quickly (up to 20%
 /// a second) and fall slowly (3% a second), so a brief spike doesn't make them surge and settle. Safety:
 /// <list type="bullet">
 /// <item>never below 35%</item>
-/// <item>full speed when the temperature can't be read for 5 seconds</item>
+/// <item>full speed, CPU fan and pump included, when the temperature can't be read for 5 seconds</item>
 /// <item>manual control is re-applied if the board takes it back (it can after sleep)</item>
 /// <item>the BIOS gets each header back as it was when this is turned off, the service stops or Windows shuts down</item>
 /// </list>
@@ -27,9 +29,12 @@ internal sealed class CaseFans : IDisposable
     /// <summary>CPU °C → case fan duty %, straight lines between the points.</summary>
     public static readonly (double Celsius, int Duty)[] Curve = [(50, 40), (60, 50), (70, 65), (75, 80), (80, 100)];
     private const int Floor = 35, RisePerSecond = 20, FallPerSecond = 3;
+    private const double AllFansAt = 80, AllFansUntil = 76;
+    private static readonly int[] CoolerFans = [FanChip.CpuFan, 1]; // CPU fan and pump headers
     private const string ParametersKey = $@"SYSTEM\CurrentControlSet\Services\{Program.ServiceName}\Parameters";
 
     private readonly CpuSensor _cpu;
+    private readonly Func<double?>? _testTemperature; // case-fans-test --simulate only
     private readonly object _gate = new();
     private readonly CancellationTokenSource _stop = new();
     private FanChip? _chip;
@@ -37,14 +42,16 @@ internal sealed class CaseFans : IDisposable
     private DateTime _nextOpen = DateTime.MinValue;
     private string _mode;
     private readonly List<int> _driven = [];
+    private readonly List<int> _flatOut = [];  // CPU fan / pump headers held at 100% while the CPU is at 80 °C or more
     private double _duty = 100;
     private int _unread;
     private int _tick;
     private string? _lastError;
 
-    public CaseFans(CpuSensor cpu)
+    public CaseFans(CpuSensor cpu, Func<double?>? testTemperature = null)
     {
         _cpu = cpu;
+        _testTemperature = testTemperature;
         _mode = ReadSetting();
     }
 
@@ -56,8 +63,9 @@ internal sealed class CaseFans : IDisposable
         {
             lock (_gate)
             {
+                // Whatever goes wrong, the loop carries on and the fans go back to the BIOS.
                 try { Step(); }
-                catch (Win32Exception ex) { Fail($"fan control stopped: {ex.Message}"); }
+                catch (Exception ex) { Fail($"fan control stopped: {ex.GetType().Name}: {ex.Message}"); }
             }
             try { await Task.Delay(1000, ct); } catch (OperationCanceledException) { break; }
         }
@@ -78,17 +86,46 @@ internal sealed class CaseFans : IDisposable
             Log.Write($"Case fans: following the CPU temperature ({string.Join(", ", _driven.Select(f => FanChip.FanNames[f]))})");
         }
 
-        var (celsius, _) = _cpu.Read();
+        var celsius = _testTemperature is not null ? _testTemperature() : _cpu.Read().Celsius;
         double target;
         if (celsius is { } c) { _unread = 0; target = Target(c); }
         else target = ++_unread >= 5 ? 100 : _duty;
 
-        var next = target > _duty ? Math.Min(target, _duty + RisePerSecond) : Math.Max(target, _duty - FallPerSecond);
+        var hot = celsius is { } h ? h >= AllFansAt : _unread >= 5;
+        var next = hot ? 100 : target > _duty ? Math.Min(target, _duty + RisePerSecond) : Math.Max(target, _duty - FallPerSecond);
         next = Math.Max(next, Floor);
-        var reassert = ++_tick % 10 == 0 && _driven.Any(f => !chip.IsManual(f));
+        var reassert = ++_tick % 10 == 0 && _driven.Concat(_flatOut).Any(f => !chip.IsManual(f));
+        CoolerFlatOut(chip, hot, celsius is { } k && k < AllFansUntil, reassert);
         if ((int)Math.Round(next) != (int)Math.Round(_duty) || reassert || _tick == 1)
             foreach (var fan in _driven) chip.SetDuty(fan, (int)Math.Round(next));
         _duty = next;
+    }
+
+    // The CPU fan and pump: 100% from 80 °C (or with no reading), back to the BIOS under 76 °C.
+    private void CoolerFlatOut(FanChip chip, bool hot, bool cool, bool reassert)
+    {
+        if (hot && _flatOut.Count == 0)
+        {
+            var fans = chip.Read();
+            foreach (var fan in CoolerFans.Where(f => fans[f].Rpm > 0)) { chip.SetDuty(fan, 100); _flatOut.Add(fan); }
+            if (_flatOut.Count > 0) Log.Write($"Case fans: CPU at {AllFansAt} °C or more, {string.Join(" and ", _flatOut.Select(f => FanChip.FanNames[f]))} at 100%");
+        }
+        else if (_flatOut.Count > 0 && cool)
+        {
+            ReleaseFlatOut();
+            Log.Write($"Case fans: CPU under {AllFansUntil} °C, CPU fan and pump back to the BIOS");
+        }
+        else if (reassert)
+            foreach (var fan in _flatOut.Where(f => !chip.IsManual(f))) chip.SetDuty(fan, 100);
+    }
+
+    private void ReleaseFlatOut()
+    {
+        foreach (var fan in _flatOut)
+        {
+            try { _chip?.Release(fan); } catch (Win32Exception) { }
+        }
+        _flatOut.Clear();
     }
 
     public static double Target(double celsius)
@@ -108,7 +145,8 @@ internal sealed class CaseFans : IDisposable
     {
         if (_chip is not null || DateTime.UtcNow < _nextOpen) return _chip;
         _nextOpen = DateTime.UtcNow.AddMinutes(1);
-        _chip = FanChip.Open(out _chipState);
+        try { _chip = FanChip.Open(out _chipState); }
+        catch (Exception ex) { _chip = null; _chipState = $"opening the fan controller failed: {ex.Message}"; }
         if (_chip is null) Log.Write($"Case fans: {_chipState}");
         return _chip;
     }
@@ -129,6 +167,7 @@ internal sealed class CaseFans : IDisposable
             try { _chip?.Release(fan); } catch (Win32Exception) { }
         }
         _driven.Clear();
+        ReleaseFlatOut();
         _tick = 0;
     }
 
@@ -169,7 +208,7 @@ internal sealed class CaseFans : IDisposable
                         headers.Add((JsonNode)new JsonObject
                         {
                             ["name"] = FanChip.FanNames[fan], ["rpm"] = fans[fan].Rpm, ["duty"] = fans[fan].Duty,
-                            ["case"] = fan >= 2, ["driven"] = _driven.Contains(fan),
+                            ["case"] = fan >= 2, ["driven"] = _driven.Contains(fan), ["full"] = _flatOut.Contains(fan),
                         });
                     }
                 }

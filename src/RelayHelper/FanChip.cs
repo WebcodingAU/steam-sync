@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
@@ -49,7 +51,14 @@ internal sealed class FanChip : IDisposable
     {
         var io = PawnIoModule.Load("LpcIO.bin", out state);
         if (io is null) return null;
-        var isaBus = new Mutex(false, @"Global\Access_ISABUS.HTP.Method");
+        Mutex isaBus;
+        try { isaBus = OpenIsaBus(); }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException)
+        {
+            io.Dispose();
+            state = $"couldn't share the Super I/O lock with other tools ({ex.Message})";
+            return null;
+        }
         FanChip? chip = null;
         state = "no supported fan controller (only the Nuvoton NCT6687D on MSI boards up to the 600 series)";
         try
@@ -97,6 +106,25 @@ internal sealed class FanChip : IDisposable
             isaBus.Dispose();
         }
         return chip;
+    }
+
+    // The lock HWiNFO, LibreHardwareMonitor and others share. Opened asking only for the right to wait on it and release
+    // it, which works whoever created it; created, when nobody has yet, so that everyone may do the same. (A plain
+    // new Mutex() from this service, running as SYSTEM, left one that no other program could open.)
+    private static Mutex OpenIsaBus()
+    {
+        const string name = @"Global\Access_ISABUS.HTP.Method";
+        if (MutexAcl.TryOpenExisting(name, MutexRights.Synchronize | MutexRights.Modify, out var existing)) return existing;
+        var security = new MutexSecurity();
+        security.AddAccessRule(new MutexAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null), MutexRights.Synchronize | MutexRights.Modify, AccessControlType.Allow));
+        security.AddAccessRule(new MutexAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), MutexRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new MutexAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), MutexRights.FullControl, AccessControlType.Allow));
+        try { return MutexAcl.Create(false, name, out _, security); }
+        catch (UnauthorizedAccessException)
+        {
+            // Someone created it in between, with tighter rights: open theirs.
+            return MutexAcl.OpenExisting(name, MutexRights.Synchronize | MutexRights.Modify);
+        }
     }
 
     private static bool Take(Mutex mutex)

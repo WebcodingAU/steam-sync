@@ -215,7 +215,8 @@ drives them from the motherboard's temperature, so they stay slow in a game. The
 `FanChip.cs`), because the fan controller needs administrator rights: it reaches the Nuvoton NCT6687D on MSI boards up
 to the 600 series through PawnIO's LpcIO module.
 - Every system fan header with a fan follows the curve: 40% up to 50°C, 50% at 60°C, 65% at 70°C, 80% at 75°C, and
-  100% from 80°C. The CPU fan and pump headers stay with the BIOS.
+  100% from 80°C. The CPU fan and pump headers stay with the BIOS, except that from 80°C they run at 100% too, until
+  the CPU is back under 76°C.
 - The fans rise quickly (20% a second) and fall slowly (3% a second). They never go below 35%, and run at full speed if
   the CPU temperature can't be read for 5 seconds.
 - Manual control is re-applied if the board takes it back after sleep.
