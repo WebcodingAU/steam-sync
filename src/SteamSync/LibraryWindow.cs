@@ -75,6 +75,16 @@ internal sealed class LibraryWindow : Form
           });
         })();
         """;
+    // The live stats in the site's header (Scripts/library-stats.js draws them; LiveStats measures), every 2 seconds
+    // while the window isn't minimized.
+    private static readonly Lazy<string> StatsScript = new(() =>
+    {
+        using var script = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("SteamSync.library-stats.js")!;
+        return new StreamReader(script).ReadToEnd();
+    });
+    private readonly System.Windows.Forms.Timer _statsTimer = new() { Interval = 2000 };
+    private LiveStats? _stats;
+
     private static readonly Lazy<string> GlassBarScript = new(() =>
     {
         using var script = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("SteamSync.glassbar.js")!;
@@ -99,6 +109,7 @@ internal sealed class LibraryWindow : Form
         Controls.Add(_spotifyPanel);
         Controls.Add(_web);
         _unloadTimer.Tick += (_, _) => UnloadIfStillMinimized();
+        _statsTimer.Tick += (_, _) => SendStats();
 
         Load += async (_, _) =>
         {
@@ -290,6 +301,10 @@ internal sealed class LibraryWindow : Form
         var hosts = JsonSerializer.Serialize(_siteHosts.Select(h => h.ToLowerInvariant()).ToArray());
         await core.AddScriptToExecuteOnDocumentCreatedAsync(ThemeScript.Replace("__HOSTS__", hosts));
         core.WebMessageReceived += OnThemeMessage;
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(StatsScript.Value.Replace("__HOSTS__", hosts));
+        _stats ??= new LiveStats();
+        _statsTimer.Start();
+        core.NavigationCompleted += (_, _) => SendStats(); // a new page gets numbers at once, not in up to 2 seconds
         if (_spotify is not null)
         {
             await core.AddScriptToExecuteOnDocumentCreatedAsync(GlassBarScript.Value.Replace("__HOSTS__", hosts));
@@ -431,6 +446,17 @@ internal sealed class LibraryWindow : Form
     }
 
     /// <summary>Minimized for <see cref="UnloadAfter"/>: shut the whole engine down so it costs no memory at all.</summary>
+    private void SendStats()
+    {
+        if (_stats is null || WindowState == FormWindowState.Minimized || !Visible) return;
+        var core = _web.CoreWebView2;
+        if (core is null || !Uri.TryCreate(core.Source, UriKind.Absolute, out var page) || !_siteHosts.Contains(page.Host)) return;
+        var sample = _stats.Sample();
+        sample["type"] = "ge-stats";
+        try { core.PostWebMessageAsJson(sample.ToJsonString()); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+    }
+
     private void UnloadIfStillMinimized()
     {
         _unloadTimer.Stop();
@@ -516,6 +542,8 @@ internal sealed class LibraryWindow : Form
     {
         // Disposing the only WebView2 ends its browser, GPU and renderer processes, so a closed window costs nothing.
         _unloadTimer.Dispose();
+        _statsTimer.Dispose();
+        _stats?.Dispose();
         _web.Dispose();
         Efficiency.SetSelf(true);
         base.OnFormClosed(e);

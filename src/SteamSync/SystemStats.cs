@@ -298,6 +298,15 @@ internal static class NvidiaGpu
     public static int? TemperatureC() =>
         Read(d => nvmlDeviceGetTemperature(d, NvmlTemperatureGpu, out var c) == 0 && c is > 0 and < 150 ? (int)c : null);
 
+    /// <summary>How busy the GPU is, % (the driver's own figure, as nvidia-smi shows it).</summary>
+    public static int? UtilizationPct() => Read(d => nvmlDeviceGetUtilizationRates(d, out var u) == 0 && u.Gpu <= 100 ? (int)u.Gpu : null);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NvmlUtilization { public uint Gpu, Memory; }
+
+    [DllImport("nvml.dll")]
+    private static extern int nvmlDeviceGetUtilizationRates(IntPtr device, out NvmlUtilization utilization);
+
     private static int? Read(Func<IntPtr, int?> read)
     {
         if (_failed) return null;
