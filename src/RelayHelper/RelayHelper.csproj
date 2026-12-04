@@ -12,7 +12,7 @@
     <AssemblyName>GamingEnjoyerRelay</AssemblyName>
     <RootNamespace>RelayHelper</RootNamespace>
     <!-- Its own version: the tray app compares it with the installed copy to offer an update. Bump on any change. -->
-    <Version>1.3.2</Version>
+    <Version>1.4.1</Version>
     <Product>Gaming Enjoyer</Product>
     <AssemblyTitle>Gaming Enjoyer relay helper</AssemblyTitle>
     <Company>gamingenjoyer.com</Company>
@@ -72,6 +72,8 @@
   <ItemGroup>
     <None Include="$(PawnIoModulesDir)\AMDFamily17.bin" Link="pawnio\AMDFamily17.bin" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="$(PawnIoModulesDir)\IntelMSR.bin" Link="pawnio\IntelMSR.bin" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- AMD's per-core temperatures (CpuSensor): the SMU's PM table. -->
+    <None Include="$(PawnIoModulesDir)\RyzenSMU.bin" Link="pawnio\RyzenSMU.bin" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <!-- The fan controller (FanChip): Super I/O port access. -->
     <None Include="$(PawnIoModulesDir)\LpcIO.bin" Link="pawnio\LpcIO.bin" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="$(PawnIoModulesDir)\COPYING" Link="pawnio\COPYING.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />

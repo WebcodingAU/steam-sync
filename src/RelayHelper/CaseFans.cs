@@ -11,7 +11,8 @@ namespace RelayHelper;
 /// from 80 °C every fan runs flat out: the case fans by the curve (straight to 100%), and the CPU fan and pump are taken
 /// to 100% until the CPU is back under 76 °C, then handed back to the BIOS (the gap stops them flicking at the line).
 /// <para>
-/// Once a second: the CPU temperature (CpuSensor) gives a target duty from the curve. The fans rise quickly (up to 20%
+/// Once a second: the CPU temperature (CpuSensor's Control: Tctl on AMD, as before the app showed the SMU's value, and
+/// a few degrees above it) gives a target duty from the curve. The fans rise quickly (up to 20%
 /// a second) and fall slowly (3% a second), so a brief spike doesn't make them surge and settle. Safety:
 /// <list type="bullet">
 /// <item>never below 35%</item>
@@ -86,7 +87,7 @@ internal sealed class CaseFans : IDisposable
             Log.Write($"Case fans: following the CPU temperature ({string.Join(", ", _driven.Select(f => FanChip.FanNames[f]))})");
         }
 
-        var celsius = _testTemperature is not null ? _testTemperature() : _cpu.Read().Celsius;
+        var celsius = _testTemperature is not null ? _testTemperature() : _cpu.Read().Control;
         double target;
         if (celsius is { } c) { _unread = 0; target = Target(c); }
         else target = ++_unread >= 5 ? 100 : _duty;

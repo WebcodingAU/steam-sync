@@ -198,10 +198,15 @@ PawnIO is opt-in: **PC load → CPU temperature (installs PawnIO)…** in the tr
 official installer from its GitHub releases, runs it only if its SHA-256 matches the pin in `PawnIo.cs`, and lets it
 ask for administrator rights itself. PawnIO is GPL-2.0, so the app never ships it. The relay helper does the reading
 (`CpuSensor.cs`), because PawnIO's device is open to administrators only. It loads PawnIO's signed `AMDFamily17.bin`
-(Zen: Tctl/Tdie) or `IntelMSR.bin` (CPU Package). Those two modules are LGPL-2.1: they're fetched at build time with a
-pinned hash and shipped with their licence. The tray app asks the helper over its pipe (`sensors`). Without a relay,
-the helper is installed for this alone (`install` with no config; `Relay = 0` in its service's `Parameters` key).
-`GamingEnjoyerRelay.exe cpu-temp [n]` (as administrator) prints the reading.
+(Zen: Tctl/Tdie) or `IntelMSR.bin` (CPU Package), and on Ryzen 7000 also `RyzenSMU.bin`. That one reads the SMU's PM
+table, whose own thermal value is what Ryzen Master shows as **CPU Temperature**, so on a known table version that is
+the reading. On a 7800X3D, Tctl runs 4–9 °C above it and the hottest core 2–7 °C below. Any other table version
+falls back to Tctl. Each core's temperature and Tctl go over the pipe too. The modules are LGPL-2.1: they're fetched
+at build time with a pinned hash and shipped with their licence. The tray app asks the helper over its pipe
+(`sensors`). Without a relay, the helper is installed for this alone (`install` with no config; `Relay = 0` in its
+service's `Parameters` key).
+`GamingEnjoyerRelay.exe cpu-temp [n]` (as administrator) prints the reading. `pm-table <seconds> <out.csv>` logs the
+whole PM table, for mapping a new table version against Ryzen Master (add it to `Layouts` in `CpuSensor.cs`).
 
 ## Frame rate cap
 
@@ -224,6 +229,8 @@ to the 600 series through PawnIO's LpcIO module.
 - Every system fan header with a fan follows the curve: 40% up to 50°C, 50% at 60°C, 65% at 70°C, 80% at 75°C, and
   100% from 80°C. The CPU fan and pump headers stay with the BIOS, except that from 80°C they run at 100% too, until
   the CPU is back under 76°C.
+- On AMD the curve follows Tctl, not the temperature the app shows. Tctl runs a few degrees higher, so the fans err on
+  the cool side.
 - The fans rise quickly (20% a second) and fall slowly (3% a second). They never go below 35%, and run at full speed if
   the CPU temperature can't be read for 5 seconds.
 - Manual control is re-applied if the board takes it back after sleep.

@@ -1,7 +1,5 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
@@ -108,30 +106,9 @@ internal sealed class FanChip : IDisposable
         return chip;
     }
 
-    // The lock HWiNFO, LibreHardwareMonitor and others share. Opened asking only for the right to wait on it and release
-    // it, which works whoever created it; created, when nobody has yet, so that everyone may do the same. (A plain
-    // new Mutex() from this service, running as SYSTEM, left one that no other program could open.)
-    private static Mutex OpenIsaBus()
-    {
-        const string name = @"Global\Access_ISABUS.HTP.Method";
-        if (MutexAcl.TryOpenExisting(name, MutexRights.Synchronize | MutexRights.Modify, out var existing)) return existing;
-        var security = new MutexSecurity();
-        security.AddAccessRule(new MutexAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null), MutexRights.Synchronize | MutexRights.Modify, AccessControlType.Allow));
-        security.AddAccessRule(new MutexAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), MutexRights.FullControl, AccessControlType.Allow));
-        security.AddAccessRule(new MutexAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), MutexRights.FullControl, AccessControlType.Allow));
-        try { return MutexAcl.Create(false, name, out _, security); }
-        catch (UnauthorizedAccessException)
-        {
-            // Someone created it in between, with tighter rights: open theirs.
-            return MutexAcl.OpenExisting(name, MutexRights.Synchronize | MutexRights.Modify);
-        }
-    }
+    private static Mutex OpenIsaBus() => SharedLock.Open(SharedLock.IsaBus);
 
-    private static bool Take(Mutex mutex)
-    {
-        try { return mutex.WaitOne(500); }
-        catch (AbandonedMutexException) { return true; } // its last holder died; it's ours now
-    }
+    private static bool Take(Mutex mutex) => SharedLock.Take(mutex);
 
     /// <summary>Each fan header's speed (RPM, 0 when nothing's connected) and output duty (%).</summary>
     public (int Rpm, int Duty)[] Read() => Locked(() =>
@@ -230,7 +207,7 @@ internal sealed class FanChip : IDisposable
 }
 
 /// <summary>One PawnIO module loaded on its own handle: <see cref="Call"/> runs one of its functions with 64-bit
-/// arguments and results. (CpuSensor keeps its own handle for the CPU module.)</summary>
+/// arguments and results. (CpuSensor keeps its own handle for the CPU module, and uses this for RyzenSMU.bin.)</summary>
 internal sealed class PawnIoModule : IDisposable
 {
     private const string DevicePath = @"\\?\GLOBALROOT\Device\PawnIO";

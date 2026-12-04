@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -20,7 +21,10 @@ namespace RelayHelper;
 /// <item><c>uninstall</c> (as administrator): stops and removes the service, its files and the stored config. PawnIO
 /// itself stays: it's its own program (Apps in Settings), which other tools may use too.</item>
 /// <item><c>console</c> (as administrator): runs the same thing in this window until Ctrl+C, for testing.</item>
-/// <item><c>cpu-temp</c> (as administrator): prints the PawnIO CPU temperature a few times, for testing.</item>
+/// <item><c>cpu-temp</c> (as administrator): prints the PawnIO CPU temperature a few times (with Tctl and each core on
+/// AMD), for testing.</item>
+/// <item><c>pm-table &lt;seconds&gt; &lt;out.csv&gt;</c> (as administrator, AMD): logs the SMU's PM table, for finding
+/// a new table version's layout.</item>
 /// </list>
 /// The service's exe and wireguard.dll must stay in Program Files, which only administrators can change: a service
 /// running files from a folder the user can write to would let any program the user runs swap them and run as SYSTEM.
@@ -32,7 +36,7 @@ internal static class Program
     private const string Description = "Runs the Gaming Enjoyer game relay: a WireGuard tunnel to your own server that carries only the "
         + "game servers you switch on in the Gaming Enjoyer app. Also reads the CPU temperature through PawnIO when you turn that on.";
     private static readonly string[] Payload = ["GamingEnjoyerRelay.exe", "wireguard.dll", "wireguard-nt-LICENSE.txt",
-        @"pawnio\AMDFamily17.bin", @"pawnio\IntelMSR.bin", @"pawnio\LpcIO.bin", @"pawnio\COPYING.txt", @"pawnio\README.txt"];
+        @"pawnio\AMDFamily17.bin", @"pawnio\IntelMSR.bin", @"pawnio\LpcIO.bin", @"pawnio\RyzenSMU.bin", @"pawnio\COPYING.txt", @"pawnio\README.txt"];
 
     public static string Version { get; } =
         Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
@@ -61,6 +65,8 @@ internal static class Program
                 return 0;
             case "cpu-temp":
                 return RequireAdmin() ?? CpuTemp(args.Length > 1 && int.TryParse(args[1], out var n) ? Math.Clamp(n, 1, 3600) : 5);
+            case "pm-table" when args.Length > 2 && int.TryParse(args[1], out var pmSeconds):
+                return RequireAdmin() ?? PmTable(Math.Clamp(pmSeconds, 1, 600), args[2]);
             case "case-fans-test":
                 return RequireAdmin() ?? CaseFansTest(args.Length > 1 && int.TryParse(args[1], out var s) ? Math.Clamp(s, 5, 600) : 30, args.Contains("--simulate"));
             case "fans":
@@ -124,10 +130,52 @@ internal static class Program
         using var sensor = new CpuSensor();
         for (var i = 0; i < count; i++)
         {
-            var (c, state) = sensor.Read();
-            Console.WriteLine($"{DateTime.Now:HH:mm:ss} {(c is { } x ? $"{x:0.0} °C" : "no reading")} ({state})");
+            var r = sensor.Read();
+            var detail = r.Tctl is { } t ? $", Tctl {t:0.0}" : "";
+            if (r.Cores.Length > 0) detail += ", cores " + string.Join(" ", r.Cores.Select(c => $"{c:0.0}"));
+            Console.WriteLine($"{DateTime.Now:HH:mm:ss} {(r.Celsius is { } x ? $"{x:0.0} °C {r.Source}" : "no reading")}{detail} ({r.State})");
             Thread.Sleep(1000);
         }
+        Console.WriteLine($"SMU: {sensor.SmuState}");
+        return 0;
+    }
+
+    /// <summary>pm-table &lt;seconds&gt; &lt;out.csv&gt; (as administrator, AMD only): for finding which sensor another tool
+    /// shows. Once a second it writes the time, Tctl, Tccd1-2 (SMN 0x59B08 + 4·n, Raphael's offset) and the SMU's whole PM
+    /// table page as floats to a CSV. Only reads.</summary>
+    private static int PmTable(int seconds, string outPath)
+    {
+        using var amd = PawnIoModule.Load("AMDFamily17.bin", out var amdState);
+        using var smu = PawnIoModule.Load("RyzenSMU.bin", out var smuState);
+        if (amd is null || smu is null) { Console.Error.WriteLine($"AMDFamily17: {amdState}; RyzenSMU: {smuState}"); return 1; }
+        using var pci = SharedLock.Open(SharedLock.Pci);
+        const int qwords = 512; // the module's limit: one page
+        ulong[] Locked(Func<ulong[]> work)
+        {
+            if (!SharedLock.Take(pci)) throw new Win32Exception("the PCI lock stayed busy");
+            try { return work(); } finally { pci.ReleaseMutex(); }
+        }
+        var resolved = Locked(() => smu.Call("ioctl_resolve_pm_table", [], 2));
+        Console.WriteLine($"PM table version 0x{resolved[0]:X6} at 0x{resolved[1]:X}");
+        using var csv = new StreamWriter(outPath);
+        csv.WriteLine("time,tctl,tccd1,tccd2," + string.Join(",", Enumerable.Range(0, qwords * 2).Select(i => $"f{i}")));
+        double? Ccd(int n)
+        {
+            var raw = (uint)amd.Call("ioctl_read_smn", [0x59B08UL + 4UL * (ulong)n], 1)[0];
+            return (raw & 0x800) != 0 ? (raw & 0x7FF) * 0.125 - 49 : null;
+        }
+        for (var s = 0; s < seconds; s++)
+        {
+            var started = Environment.TickCount64;
+            var raw = (uint)amd.Call("ioctl_read_smn", [0x59800UL], 1)[0];
+            var tctl = (raw >> 21) * 0.125 - ((raw & 0x80000) != 0 || (raw & 0x30000) == 0x30000 ? 49 : 0);
+            var table = Locked(() => { smu.Call("ioctl_update_pm_table", [], 0); return smu.Call("ioctl_read_pm_table", [], qwords); });
+            var floats = table.SelectMany(q => new[] { BitConverter.UInt32BitsToSingle((uint)q), BitConverter.UInt32BitsToSingle((uint)(q >> 32)) });
+            csv.WriteLine($"{DateTime.Now:HH:mm:ss.fff},{tctl:0.###},{Ccd(0):0.###},{Ccd(1):0.###}," + string.Join(",", floats.Select(f => float.IsFinite(f) ? f.ToString("0.####") : "")));
+            csv.Flush();
+            Thread.Sleep(Math.Max(0, 1000 - (int)(Environment.TickCount64 - started)));
+        }
+        Console.WriteLine($"Wrote {seconds} rows to {outPath}");
         return 0;
     }
 
@@ -141,7 +189,7 @@ internal static class Program
         using var sensor = new CpuSensor();
         for (var i = 0; i < count; i++)
         {
-            var (c, _) = sensor.Read();
+            var c = sensor.Read().Control;
             var fans = chip.Read();
             var line = string.Join(", ", fans.Select((f, n) => (f, n)).Where(x => x.f.Rpm > 0 || x.n < 2)
                 .Select(x => $"{FanChip.FanNames[x.n]} {x.f.Rpm} rpm {x.f.Duty}%{(chip.IsManual(x.n) ? " (manual)" : "")}"));
@@ -164,7 +212,7 @@ internal static class Program
         for (var t = 0; t < seconds; t += 2)
         {
             Thread.Sleep(2000);
-            var shown = simulate ? ((DateTime.UtcNow - started).TotalSeconds < seconds / 2.0 ? "82 (simulated)" : "70 (simulated)") : $"{cpu.Read().Celsius:0.0}";
+            var shown = simulate ? ((DateTime.UtcNow - started).TotalSeconds < seconds / 2.0 ? "82 (simulated)" : "70 (simulated)") : $"{cpu.Read().Control:0.0}";
             Console.WriteLine($"{DateTime.Now:HH:mm:ss} CPU {shown} °C: {Describe(fans.Status())}");
         }
         fans.Dispose();

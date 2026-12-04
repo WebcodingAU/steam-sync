@@ -16,7 +16,10 @@ namespace RelayHelper;
 /// <item><c>{"cmd":"duplicate","on":true}</c>: packet duplication over every connection (Duplicator), when the relay
 /// config has a [GamingEnjoyer] DuplicateEndpoint</item>
 /// <item><c>{"cmd":"sensors"}</c>: the reply also carries cpu_temp_c (°C or null) and cpu_temp_state ("ok", or why
-/// there's no reading) from PawnIO (CpuSensor). PawnIO is only touched once this has been asked for.</item>
+/// there's no reading) from PawnIO (CpuSensor), plus cpu_temp_source (what cpu_temp_c is: "SMU", the value Ryzen
+/// Master shows as CPU Temperature; "Tctl"; "CPU package"; or "hottest core" on Intel without a package sensor),
+/// cpu_tctl_c (AMD's Tctl, which the case fans follow; null on Intel) and cpu_core_temps_c (each core's °C, empty when
+/// unknown). PawnIO is only touched once this has been asked for.</item>
 /// <item><c>{"cmd":"fans"}</c>: the reply also carries fans (CaseFans.Status: available, state, mode, error, headers).</item>
 /// <item><c>{"cmd":"case_fans","mode":"cpu"}</c> or <c>"bios"</c>: case fans follow the CPU temperature, or go back
 /// to the BIOS; the reply carries fans too.</item>
@@ -119,7 +122,7 @@ internal sealed class PipeServer : IDisposable
     private JsonObject Handle(string line)
     {
         string? error = null;
-        (double? Celsius, string State)? cpu = null;
+        CpuReading? cpu = null;
         JsonObject? fans = null;
         try
         {
@@ -189,6 +192,9 @@ internal sealed class PipeServer : IDisposable
         {
             reply["cpu_temp_c"] = c.Celsius is { } x ? Math.Round(x, 1) : null;
             reply["cpu_temp_state"] = c.State;
+            reply["cpu_temp_source"] = c.Source;
+            reply["cpu_tctl_c"] = c.Tctl is { } t ? Math.Round(t, 1) : null;
+            reply["cpu_core_temps_c"] = new JsonArray([.. c.Cores.Select(v => (JsonNode)v)]);
         }
         if (fans is not null) reply["fans"] = fans;
         return reply;
