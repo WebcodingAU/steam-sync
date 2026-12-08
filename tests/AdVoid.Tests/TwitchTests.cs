@@ -165,11 +165,102 @@ public class TwitchTests
         Assert.StartsWith("#EXTM3U\n", cut);
     }
 
+    // A pre-roll as Twitch serves it since December 2026 (MPEG-TS, numbered from 0, ad titles FT|, Amazon|, DCM|), just
+    // as the stream comes in after it.
+    private const string PreRoll = """
+        #EXTM3U
+        #EXT-X-VERSION:3
+        #EXT-X-TARGETDURATION:6
+        #EXT-X-MEDIA-SEQUENCE:0
+        #EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="2026-12-09T03:55:00.000Z",DURATION=6.0
+        #EXT-X-DISCONTINUITY
+        #EXT-X-PROGRAM-DATE-TIME:2026-12-09T03:55:00.000Z
+        #EXTINF:2.000,FT|11441043-66
+        https://x.j.cloudfront.hls.ttvnw.net/v1/segment/ft1.ts
+        #EXTINF:2.000,FT|11441043-66
+        https://x.j.cloudfront.hls.ttvnw.net/v1/segment/ft2.ts?x=1
+        #EXT-X-DISCONTINUITY
+        #EXTINF:2.000,DCM|262367740
+        https://x.j.cloudfront.hls.ttvnw.net/v1/segment/dcm1.ts
+        #EXT-X-DISCONTINUITY
+        #EXT-X-PROGRAM-DATE-TIME:2026-12-09T03:55:06.000Z
+        #EXTINF:2.000,live
+        https://x.j.cloudfront.hls.ttvnw.net/v1/segment/live1.ts
+        #EXTINF:2.000,live
+        https://x.j.cloudfront.hls.ttvnw.net/v1/segment/live2.ts
+        #EXT-X-TWITCH-PREFETCH:https://x.j.cloudfront.hls.ttvnw.net/v1/segment/next.ts
+        """;
+
+    [Fact]
+    public void BlanksTheAdOutInsteadOfEmptyingThePlaylist()
+    {
+        // Twitch's player takes a playlist with no segments for the channel going offline, so the ad segments stay,
+        // pointed at the blank on their own host (the player drops a segment address's query string).
+        var blanked = Hls.BlankAds(PreRoll).Split('\n').ToList();
+        Assert.Contains("#EXT-X-MEDIA-SEQUENCE:0", blanked);                // nothing removed: same numbering
+        Assert.Equal(5, blanked.Count(l => l.StartsWith("#EXTINF:")));
+        Assert.Contains("https://x.j.cloudfront.hls.ttvnw.net/advoid-blank/v1/segment/ft1.ts", blanked);
+        Assert.Contains("https://x.j.cloudfront.hls.ttvnw.net/advoid-blank/v1/segment/ft2.ts?x=1", blanked);
+        Assert.Contains("https://x.j.cloudfront.hls.ttvnw.net/advoid-blank/v1/segment/dcm1.ts", blanked);
+        Assert.Contains("https://x.j.cloudfront.hls.ttvnw.net/v1/segment/live1.ts", blanked);
+        Assert.DoesNotContain(blanked, l => l.EndsWith("/v1/segment/ft1.ts") && !l.Contains("advoid-blank"));
+        Assert.DoesNotContain(blanked, l => l.Contains("twitch-stitched-ad") || l.Contains("PREFETCH"));
+        Assert.False(Hls.HasAds(string.Join('\n', blanked)));
+
+        // Every blank has the same timestamps, so each one starts afresh (and the stream after them too): one
+        // discontinuity before each of the three blanks, one before the stream, none added inside the stream.
+        Assert.Equal(4, blanked.Count(l => l == "#EXT-X-DISCONTINUITY"));
+        for (var i = 0; i < blanked.Count; i++)
+            if (blanked[i].Contains("advoid-blank"))
+                Assert.Contains("#EXT-X-DISCONTINUITY", blanked[(i - 3)..i]);
+        var live2 = blanked.IndexOf("https://x.j.cloudfront.hls.ttvnw.net/v1/segment/live2.ts");
+        Assert.NotEqual("#EXT-X-DISCONTINUITY", blanked[live2 - 2]);
+    }
+
+    [Fact]
+    public void AnAllAdPreRollKeepsItsSegments()
+    {
+        var allAds = PreRoll[..PreRoll.IndexOf("#EXT-X-DISCONTINUITY\n#EXT-X-PROGRAM-DATE-TIME:2026-12-09T03:55:06", StringComparison.Ordinal)];
+        var blanked = Hls.BlankAds(allAds);
+        Assert.Equal(3, blanked.Split('\n').Count(l => l.Contains("/advoid-blank/")));
+        Assert.False(Hls.HasAds(blanked));
+        Assert.False(Hls.HasLive(Hls.StripAds(allAds)));                    // what an empty cut would have left
+        Assert.DoesNotContain("#EXTINF", Hls.StripAds(allAds));
+    }
+
+    [Fact]
+    public void FragmentedMp4AdsAreStillCutOut()
+    {
+        // The blank is MPEG-TS; an fMP4 stream (#EXT-X-MAP) couldn't play it.
+        Assert.Equal(Hls.StripAds(MidRoll), Hls.BlankAds(MidRoll));
+    }
+
+    [Theory]
+    [InlineData("https://x.j.cloudfront.hls.ttvnw.net/v1/segment/a.ts", "https://x.j.cloudfront.hls.ttvnw.net/advoid-blank/v1/segment/a.ts")]
+    [InlineData("https://a.b.hls.live-video.net/v1/segment/a.ts?t=1", "https://a.b.hls.live-video.net/advoid-blank/v1/segment/a.ts?t=1")]
+    [InlineData("v1/segment/relative.ts", null)]
+    [InlineData("http://x.hls.ttvnw.net/v1/segment/a.ts", null)]
+    public void MarksBlankedSegments(string segment, string? blank)
+    {
+        Assert.Equal(blank, Hls.BlankUrl(segment));
+        Assert.False(Hls.IsBlankUrl(segment));
+        if (blank is not null) Assert.True(Hls.IsBlankUrl(blank));
+    }
+
+    [Fact]
+    public void TheBlankIsMpegTs()
+    {
+        var blank = Hls.BlankSegment.Span;
+        Assert.True(blank.Length >= 188 && blank.Length % 188 == 0);       // whole 188-byte transport packets
+        for (var i = 0; i < blank.Length; i += 188) Assert.Equal(0x47, blank[i]); // each starting with the sync byte
+    }
+
     [Fact]
     public void LiveIsUntouched()
     {
         var cut = Hls.StripAds(Live);
         Assert.Equal(Live.Replace("\r", "").TrimEnd() + "\n", cut);
+        Assert.Equal(cut, Hls.BlankAds(Live));
     }
 
     [Theory]

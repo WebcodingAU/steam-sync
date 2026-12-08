@@ -90,7 +90,7 @@ public class TwitchFlowTests
     }
 
     [Fact]
-    public async Task NoCopyInTheSameCodecCutsTheAdInsteadOfGoingBlack()
+    public async Task NoCopyInTheSameCodecBlanksTheAdInsteadOfSwitchingCodec()
     {
         var (ads, _, log) = await Start(t =>
         {
@@ -101,8 +101,10 @@ public class TwitchFlowTests
 
         var r = await Poll(ads);
         Assert.Equal(PlaylistAction.Stripped, r.Action);
-        Assert.DoesNotContain("ad1", r.Body);
-        Assert.Contains("live1", r.Body);
+        Assert.DoesNotContain("https://x/seg/ad1", r.Body);              // the player never fetches the ad
+        Assert.Contains("https://x/advoid-blank/seg/ad1", r.Body);      // it gets the blank in its place
+        Assert.Contains("https://x/seg/live1", r.Body);
+        Assert.False(Hls.HasAds(r.Body));
         Assert.Contains(log, l => l.Contains("no ad-free copy in that codec"));
     }
 

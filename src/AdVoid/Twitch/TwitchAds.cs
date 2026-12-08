@@ -19,7 +19,7 @@ public enum PlaylistAction
     None,
     /// <summary>An ad-free copy, during an ad break.</summary>
     Replaced,
-    /// <summary>The ad cut out (no copy to use), during an ad break.</summary>
+    /// <summary>The ad blanked out (no copy to use), during an ad break: see <see cref="Hls.BlankAds"/>.</summary>
     Stripped,
     /// <summary>The ad-free copy again after the break: a channel stays on its copy (see <see cref="TwitchAds"/>).</summary>
     Continued,
@@ -40,8 +40,11 @@ public enum PlaylistKind { None, Master, Media }
 /// the page's own Twitch headers, see <see cref="SetViewerHeaders"/>), so the copy has the same qualities as the
 /// viewer's stream (signed-in viewers get 1440p and HEVC/AV1 tiers anonymous ones don't), then <c>embed</c>,
 /// <c>popout</c> and the 360p <c>autoplay</c> anonymously. A copy is only used in the same codec as what the player is
-/// playing: a player can't switch codecs mid-stream (it goes black). With no copy to use, the ad segments are cut out,
-/// which pauses the picture for the break instead of showing it.</para>
+/// playing: a player can't switch codecs mid-stream (it goes black). With no copy to use, the ad segments are blanked
+/// out (see <see cref="Hls.BlankAds"/>): the picture goes black for the break instead of showing it, and the host
+/// answers the blanked segments with <see cref="Hls.BlankSegment"/>. Since December 2026 that is the usual case for the
+/// pre-roll when a stream is opened: every fresh copy starts with the same pre-roll (about a minute of ads, titled
+/// <c>FT|…</c>, <c>Amazon|…</c>, <c>DCM|…</c>), whichever player type or platform it is asked for.</para>
 /// <para>Once a channel has been switched to a copy, it stays on it (every quality, from then on): a stream that
 /// started with an ad numbers its segments from 0, the copies by the live stream, so handing the stream back after the
 /// break would give the player segment numbers it has already passed, and it would wait for ever. The copy is the same
@@ -76,7 +79,7 @@ public sealed partial class TwitchAds(HttpClient http)
     private sealed record Backup(List<Variant> Variants, DateTime Expires);
     private sealed record Usher(string Path, List<KeyValuePair<string, string>> Parameters);
 
-    // A channel's switch to a copy: which copy (null: cutting the ad out), what was last logged, whether a break is on.
+    // A channel's switch to a copy: which copy (null: blanking the ad out), what was last logged, whether a break is on.
     private sealed class Break
     {
         public Source? Source;
@@ -175,11 +178,11 @@ public sealed partial class TwitchAds(HttpClient http)
         var known = _known.GetValueOrDefault(url);
         var hasAds = Hls.HasAds(body);
         var passThrough = new PlaylistResponse(200, "OK", body, headers, PlaylistAction.None);
-        if (known is null) // a media playlist no master listed: cut any ad out, nothing better to offer
+        if (known is null) // a media playlist no master listed: blank any ad out, nothing better to offer
         {
             if (!hasAds) return passThrough;
             Interlocked.Increment(ref _stripped);
-            return new(200, "OK", Hls.StripAds(body), headers, PlaylistAction.Stripped);
+            return new(200, "OK", Hls.BlankAds(body), headers, PlaylistAction.Stripped);
         }
 
         _breaks.TryGetValue(known.Login, out var brk);
@@ -188,7 +191,7 @@ public sealed partial class TwitchAds(HttpClient http)
         if (brk.InAd != hasAds)
         {
             brk.InAd = hasAds;
-            if (!hasAds) Log?.Invoke($"Twitch: ad break on {known.Login} is over (staying on the ad-free copy)");
+            if (!hasAds) Log?.Invoke(brk.Source is null ? $"Twitch: ad break on {known.Login} is over" : $"Twitch: ad break on {known.Login} is over (staying on the ad-free copy)");
             else brk.Shown = ""; // a new break: log which copy it plays
         }
 
@@ -225,10 +228,10 @@ public sealed partial class TwitchAds(HttpClient http)
         if (!hasAds) return passThrough; // no copy right now (failed): the stream itself is all there is
         brk.Source = null;
         if (brk.Shown != "cut")
-            Log?.Invoke($"Twitch: ad break on {known.Login} ({what}): no ad-free copy in that codec, cutting the ad out (the picture pauses)");
+            Log?.Invoke($"Twitch: ad break on {known.Login} ({what}): no ad-free copy in that codec, blanking the ad out (the picture goes black)");
         brk.Shown = "cut";
         Interlocked.Increment(ref _stripped);
-        return new(200, "OK", Hls.StripAds(body), headers, PlaylistAction.Stripped);
+        return new(200, "OK", Hls.BlankAds(body), headers, PlaylistAction.Stripped);
     }
 
     // The same quality (same codec) from another copy of the stream, or null if it has none, has the ad too, or fails.

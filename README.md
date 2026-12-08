@@ -27,8 +27,22 @@ first home; the goal is to grow it into one of the best blockers around.
   host routes the player's playlist requests through `TwitchAds.FetchAsync`: master playlists pass through (noting
   which URL is which quality), and while a media playlist carries an ad (`twitch-stitched-ad`, or segments not titled
   `live`), the player gets the same quality from Twitch's `embed` copy of the stream, which usually has no ads (then
-  `popout`, then the 360p `autoplay`). If every copy has the ad, the ad segments are cut out, so the picture freezes
-  instead. Tested 2026-11-22 from Australia: ad-free 720p/1080p through 30 s and 2 min 20 s breaks.
+  `popout`, then the 360p `autoplay`). Tested 2026-11-22 from Australia: ad-free 720p/1080p through 30 s and 2 min
+  20 s breaks.
+  - If every copy has the ad, the ad segments are blanked out (`Hls.BlankAds`). Each stays in the playlist, but its
+    address is marked (`https://<its host>/advoid-blank/...`), and the host answers it with `Hls.BlankSegment`, two
+    seconds of black, silent video. So the picture goes black for the break. The host must answer these requests
+    whatever the method: Twitch's player fetches segments with POST as well as GET. If a marked request ever got
+    through, the CDN would answer 404, not the ad.
+  - Why not just cut the ads out: since December 2026 Twitch's player takes a playlist with no segments (what cutting
+    out an all-ad pre-roll leaves) for the channel going offline. The page shows its offline screen and pauses the
+    stream about 45 s after it comes back. Twitch's player also won't fetch a `data:` segment (error #2000) and drops
+    a segment address's query string, which is why the mark goes in the path. Each blank gets its own
+    `#EXT-X-DISCONTINUITY`, because they all have the same timestamps. fMP4 streams (`#EXT-X-MAP`) still get the ads
+    cut out, because the blank is MPEG-TS.
+  - Since December 2026, opening a stream usually brings a pre-roll of about a minute (ads titled `FT|…`, `Amazon|…`,
+    `DCM|…`). Every fresh copy carries the same pre-roll, whatever the player type or platform, so that break is
+    blanked rather than swapped.
 - **Lists.** `FilterListStore` downloads EasyList and EasyPrivacy from their publishers and keeps them cached; they're
   never shipped with AdVoid.
 - Filters using options it doesn't support yet (`$csp`, `$redirect`, `$removeparam`, ...) are skipped rather than
