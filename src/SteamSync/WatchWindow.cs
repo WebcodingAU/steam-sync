@@ -192,6 +192,16 @@ internal sealed class WatchWindow : Form
         var url = e.Request.Uri;
         if (_site.TwitchStreams)
         {
+            // An ad segment AdVoid blanked out when no ad-free copy was available (Hls.BlankAds): answered here with
+            // two seconds of black and never fetched. Any method: Twitch's player fetches segments with POST too.
+            if (Hls.IsBlankUrl(url))
+            {
+                var origin = e.Request.Headers.Contains("Origin") ? e.Request.Headers.GetHeader("Origin") : "*";
+                e.Response = _web.CoreWebView2.Environment.CreateWebResourceResponse(
+                    new MemoryStream(Hls.BlankSegment.ToArray(), writable: false), 200, "OK",
+                    $"Content-Type: video/mp2t\r\nAccess-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Credentials: true\r\nCache-Control: no-store");
+                return;
+            }
             if (e.Request.Method == "GET" && AdBlocker.Twitch.Kind(url) != PlaylistKind.None)
             {
                 _ = AnswerPlaylistAsync(e, url);

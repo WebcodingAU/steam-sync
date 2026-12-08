@@ -248,7 +248,7 @@ internal static class Program
         if (frames >= 3 && black * 2 >= frames) Problems.Add($"the picture was black in {black} of {frames} frames");
         if (Problems.Count > 0) return 1;
         if (replaced + stripped == 0) { Notes.Add("no ad break came up while watching, so skipping one wasn't tested"); return 2; }
-        if (stripped > 0 && replaced == 0) Notes.Add("the ad was cut out (no ad-free copy in the stream's codec) rather than swapped");
+        if (stripped > 0 && replaced == 0) Notes.Add("the ad was blanked out (no ad-free copy in the stream's codec) rather than swapped");
         return 0;
     }
 
