@@ -162,12 +162,20 @@ async Task<string?> UsherUrl(string login, string type)
 
 async Task<JsonNode> Gql(string query)
 {
-    var req = new HttpRequestMessage(HttpMethod.Post, "https://gql.twitch.tv/gql") { Content = new StringContent(new JsonObject { ["query"] = query }.ToJsonString()) };
-    req.Headers.Add("Client-Id", TwitchAds.ClientId);
-    using var res = await twitchHttp.SendAsync(req);
-    var json = JsonNode.Parse(await res.Content.ReadAsStringAsync())!;
-    if (json["errors"] is JsonArray { Count: > 0 } errors) throw new InvalidOperationException("Twitch gql: " + errors[0]!["message"]);
-    return json;
+    // Since 2026-12 Twitch's gql now and then answers 200 with {"data":{}}: no fields and no error, whatever the
+    // headers (roughly 1 request in 6-12). That's a hiccup on Twitch's side, not a change AdVoid has to handle
+    // (TwitchAds treats a missing token as "no copy" and moves on), so ask again a few times before giving up.
+    for (var attempt = 1; ; attempt++)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Post, "https://gql.twitch.tv/gql") { Content = new StringContent(new JsonObject { ["query"] = query }.ToJsonString()) };
+        req.Headers.Add("Client-Id", TwitchAds.ClientId);
+        using var res = await twitchHttp.SendAsync(req);
+        var json = JsonNode.Parse(await res.Content.ReadAsStringAsync())!;
+        if (json["errors"] is JsonArray { Count: > 0 } errors) throw new InvalidOperationException("Twitch gql: " + errors[0]!["message"]);
+        if (json["data"] is JsonObject { Count: > 0 }) return json;
+        if (attempt == 4) throw new InvalidOperationException("Twitch gql answered with empty data 4 times in a row");
+        await Task.Delay(1000 * attempt);
+    }
 }
 
 // ---------------------------------------------------------------- YouTube

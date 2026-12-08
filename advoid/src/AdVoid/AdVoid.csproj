@@ -12,6 +12,8 @@
   <ItemGroup>
     <!-- AdVoid's own page scripts (the YouTube ad remover), handed to the host by Scriptlets. -->
     <EmbeddedResource Include="Scriptlets\*.js" LogicalName="AdVoid.Scriptlets.%(Filename)%(Extension)" />
+    <!-- Two seconds of black, silent video: what the host answers Twitch ad segments blanked out by Hls.BlankAds with. -->
+    <EmbeddedResource Include="Twitch\blank.ts" LogicalName="AdVoid.Twitch.blank.ts" />
     <InternalsVisibleTo Include="AdVoid.Tests" />
   </ItemGroup>
 

@@ -16,7 +16,8 @@ public sealed record Variant(string Url, string Name, string Group, int Height, 
 /// </summary>
 /// <remarks>
 /// Twitch marks a stitched ad two ways: an <c>#EXT-X-DATERANGE</c> with <c>CLASS="twitch-stitched-ad"</c>, and each ad
-/// segment's <c>#EXTINF</c> title, which is <c>live</c> for the stream and the ad's source (<c>Amazon|…</c>) for an ad.
+/// segment's <c>#EXTINF</c> title, which is <c>live</c> for the stream and the ad's source (<c>Amazon|…</c>,
+/// <c>DCM|…</c>, <c>FT|…</c>) for an ad.
 /// </remarks>
 public static partial class Hls
 {
@@ -90,13 +91,24 @@ public static partial class Hls
         };
     }
 
-    /// <summary>True when a media playlist carries a stitched ad (marked break, or any segment that isn't the stream).</summary>
+    /// <summary>
+    /// True when a media playlist carries a stitched ad (marked break, or any segment that isn't the stream). Ad segments
+    /// already pointed at the blank (<see cref="BlankAds"/>) don't count: the player won't get the ad from them.
+    /// </summary>
     public static bool HasAds(string mediaPlaylist)
     {
         if (mediaPlaylist.Contains("twitch-stitched-ad", StringComparison.Ordinal)) return true;
+        var adTitle = false;
         foreach (var line in Lines(mediaPlaylist))
-            if (line.StartsWith("#EXTINF:", StringComparison.Ordinal) && IsAdTitle(line)) return true;
-        return false;
+        {
+            if (line.StartsWith("#EXTINF:", StringComparison.Ordinal)) adTitle = IsAdTitle(line);
+            else if (adTitle && line.Length > 0 && !line.StartsWith('#'))
+            {
+                if (!IsBlankUrl(line.Trim())) return true;
+                adTitle = false;
+            }
+        }
+        return adTitle; // an ad title with no address after it (a cut-off playlist) still means a break
     }
 
     /// <summary>True when a media playlist has at least one segment of the stream itself.</summary>
@@ -110,14 +122,62 @@ public static partial class Hls
     /// <summary>
     /// The playlist with its ad segments and ad markers taken out. The media sequence number is moved on by the
     /// segments removed ahead of the first one kept, so the player still sees later segments as new. With nothing but
-    /// ads, what's left is an empty playlist: the player waits (a short freeze) instead of showing the ad.
+    /// ads, what's left is an empty playlist. Twitch's player takes that for the channel going offline (since December
+    /// 2026), so <see cref="BlankAds"/> is what AdVoid answers the player with; this is kept for fMP4 streams.
     /// </summary>
-    public static string StripAds(string mediaPlaylist)
+    public static string StripAds(string mediaPlaylist) => CutAds(mediaPlaylist, blank: false);
+
+    /// <summary>
+    /// The playlist with each ad segment pointed at <see cref="BlankSegment"/> instead (its address marked with
+    /// <see cref="BlankUrl"/>, for the host to answer), and the ad markers and prefetch hints taken out. The player
+    /// keeps its timeline and plays a black, silent picture for the ad's length. An empty playlist would be simpler,
+    /// but Twitch's player (since December 2026) takes a playlist with no segments for the channel going offline: the
+    /// page shows its offline screen and pauses the stream about 45 s after it comes back. Streams in fragmented MP4
+    /// (with <c>#EXT-X-MAP</c>) can't take the MPEG-TS blank, so their ads are cut out as before.
+    /// </summary>
+    public static string BlankAds(string mediaPlaylist) =>
+        mediaPlaylist.Contains("#EXT-X-MAP:", StringComparison.Ordinal) ? StripAds(mediaPlaylist) : CutAds(mediaPlaylist, blank: true);
+
+    /// <summary>
+    /// Two seconds of black, silent 64x36 H.264/AAC video in MPEG-TS: what the host answers a <see cref="BlankUrl"/>
+    /// with. Made for AdVoid with <c>ffmpeg -f lavfi -i color=black:s=64x36:r=2 -f lavfi -i anullsrc=r=48000:cl=stereo
+    /// -t 2 -c:v libx264 -profile:v baseline -crf 51 -g 4 -pix_fmt yuv420p -c:a aac -b:a 16k -f mpegts blank.ts</c>.
+    /// </summary>
+    public static ReadOnlyMemory<byte> BlankSegment { get; } = LoadBlank();
+
+    private const string BlankMark = "/advoid-blank";
+
+    /// <summary>
+    /// A segment's address marked as one to answer with <see cref="BlankSegment"/>, or null if it isn't an absolute
+    /// https address. The mark goes at the start of the path, on the segment's own host: Twitch's player won't fetch a
+    /// data: address (error #2000), and it drops a segment address's query string. If a host ever let a marked request
+    /// through, the CDN would answer 404, not the ad.
+    /// </summary>
+    public static string? BlankUrl(string segmentUrl) =>
+        Uri.TryCreate(segmentUrl, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
+            ? $"https://{uri.Authority}{BlankMark}{uri.PathAndQuery}"
+            : null;
+
+    /// <summary>True for an address made by <see cref="BlankUrl"/>.</summary>
+    public static bool IsBlankUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
+        && uri.AbsolutePath.StartsWith(BlankMark + "/", StringComparison.Ordinal);
+
+    private static byte[] LoadBlank()
+    {
+        using var stream = typeof(Hls).Assembly.GetManifestResourceStream("AdVoid.Twitch.blank.ts")
+            ?? throw new InvalidOperationException("AdVoid.Twitch.blank.ts is missing from the assembly");
+        var bytes = new byte[stream.Length];
+        stream.ReadExactly(bytes);
+        return bytes;
+    }
+
+    private static string CutAds(string mediaPlaylist, bool blank)
     {
         var header = new List<string>();
         var body = new List<string>();
         var pending = new List<string>();  // the current segment's tags, until its URI says whether it's kept
-        bool inSegments = false, segmentIsAd = false, keptAny = false;
+        bool inSegments = false, segmentIsAd = false, keptAny = false, afterBlank = false;
         int removedBeforeFirstKept = 0;
         foreach (var raw in Lines(mediaPlaylist))
         {
@@ -137,9 +197,27 @@ public static partial class Hls
                 pending.Add(line);
                 continue;
             }
-            // A segment URI: keep it with its tags, or drop them together.
-            if (segmentIsAd) { if (!keptAny) removedBeforeFirstKept++; }
-            else { body.AddRange(pending); body.Add(line); keptAny = true; }
+            // A segment URI: keep it with its tags, or drop them together (or keep them, pointed at the blank).
+            if (segmentIsAd && blank && BlankUrl(line) is { } blankUrl)
+            {
+                // Every blank has the same timestamps: a discontinuity before each tells the player to start afresh,
+                // or it would stack them on one another and stall.
+                if (!pending.Any(IsDiscontinuity)) body.Add("#EXT-X-DISCONTINUITY");
+                body.AddRange(pending);
+                body.Add(blankUrl);
+                keptAny = true;
+                afterBlank = true;
+            }
+            else if (segmentIsAd) { if (!keptAny) removedBeforeFirstKept++; }
+            else
+            {
+                // Back from the blank to the stream: its timestamps again.
+                if (afterBlank && !pending.Any(IsDiscontinuity)) body.Add("#EXT-X-DISCONTINUITY");
+                body.AddRange(pending);
+                body.Add(line);
+                keptAny = true;
+                afterBlank = false;
+            }
             pending.Clear();
             segmentIsAd = false;
         }
@@ -164,6 +242,8 @@ public static partial class Hls
         var title = extinf[(comma + 1)..].Trim();
         return title.Length > 0 && !title.Equals("live", StringComparison.OrdinalIgnoreCase);
     }
+
+    private static bool IsDiscontinuity(string line) => line == "#EXT-X-DISCONTINUITY";
 
     private static bool IsAdMarker(string line) =>
         line.StartsWith("#EXT-X-DATERANGE:", StringComparison.Ordinal)
