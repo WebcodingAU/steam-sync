@@ -208,6 +208,11 @@ service's `Parameters` key).
 `GamingEnjoyerRelay.exe cpu-temp [n]` (as administrator) prints the reading. `pm-table <seconds> <out.csv>` logs the
 whole PM table, for mapping a new table version against Ryzen Master (add it to `Layouts` in `CpuSensor.cs`).
 
+A beta build also keeps a record of the CPU temperature (`CpuTempLog.cs`), whether or not a game runs. It reads it once a
+second while the app runs and writes one line a minute (that minute's highest, average and lowest) to a file a day,
+`%LOCALAPPDATA%\SteamSync\cpu-temperature\yyyy-MM-dd.csv`, local time, kept for 90 days. **PC load** in the tray shows
+today's highest and opens the folder.
+
 ## Frame rate cap
 
 Tray → **Frame rate cap** sets the NVIDIA driver's own **Max Frame Rate**: the Control Panel's Manage 3D settings →

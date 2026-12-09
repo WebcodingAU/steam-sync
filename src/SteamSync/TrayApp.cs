@@ -11,6 +11,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly SyncService _sync;
     private readonly PlayTracker _play;
     private readonly PcLoad _pcLoad;            // beta builds only
+    private readonly CpuTempLog _cpuTempLog = new(); // beta builds only
     private readonly GameRelay _relay;          // menu shown in beta builds that carry the relay helper, or once set up
     private readonly ToolStripMenuItem _relayItem = new("Game relay");
     private readonly ToolStripMenuItem _pcLoadItem = new("PC load") { Visible = UpdateChannel.IsBetaBuild };
@@ -177,6 +178,7 @@ internal sealed class TrayApp : ApplicationContext
         _sync.Start();
         _play.Start();
         _pcLoad.Start();
+        _cpuTempLog.Start();
         _relay.Start();
         _updater.Start();
 
@@ -532,7 +534,8 @@ internal sealed class TrayApp : ApplicationContext
 
     /// <summary>
     /// The PC load submenu (beta builds): the CPU temperature through PawnIO, off until the user turns it on. Turning it
-    /// on asks first, then installs PawnIO with its own installer if it isn't there (PawnIo.EnableAsync).
+    /// on asks first, then installs PawnIO with its own installer if it isn't there (PawnIo.EnableAsync). Above it, today's
+    /// highest CPU temperature and the folder of daily temperature logs (CpuTempLog), whichever tool the reading comes from.
     /// </summary>
     private void BuildPcLoadMenu()
     {
@@ -541,6 +544,8 @@ internal sealed class TrayApp : ApplicationContext
         if (PawnIo.Enabled)
         {
             items.Add(new ToolStripMenuItem($"CPU temperature: {PawnIo.Status}") { Enabled = false });
+            AddCpuTempLogItems(items);
+            items.Add(new ToolStripSeparator());
             items.Add(new ToolStripMenuItem("CPU temperature through PawnIO", null, (_, _) => PawnIo.Enabled = false)
             {
                 Checked = true,
@@ -548,6 +553,7 @@ internal sealed class TrayApp : ApplicationContext
             });
             return;
         }
+        if (AddCpuTempLogItems(items)) items.Add(new ToolStripSeparator());
         var installed = PawnIo.IsInstalled;
         items.Add(new ToolStripMenuItem(installed ? "CPU temperature through PawnIO…" : "CPU temperature (installs PawnIO)…", null,
             async (_, _) => await EnableCpuTemperatureAsync(installed))
@@ -555,6 +561,20 @@ internal sealed class TrayApp : ApplicationContext
             ToolTipText = "Reads the CPU's temperature for the site's PC load with PawnIO, the Microsoft-signed sensor driver LibreHardwareMonitor and Fan Control use. "
                 + "Without it, the temperature comes from MSI Afterburner or HWiNFO while one is running.",
         });
+    }
+
+    /// <summary>Today's highest CPU temperature and "Open temperature log", when there's one; true when anything was added.</summary>
+    private bool AddCpuTempLogItems(ToolStripItemCollection items)
+    {
+        var count = items.Count;
+        if (_cpuTempLog.TodaysPeak is { } peak)
+            items.Add(new ToolStripMenuItem($"Today's highest: {peak.Celsius:0.0} °C at {peak.At:t}") { Enabled = false });
+        if (Directory.Exists(CpuTempLog.Dir))
+            items.Add(new ToolStripMenuItem("Open temperature log", null, (_, _) => OpenUrl(CpuTempLog.Dir))
+            {
+                ToolTipText = "A file a day: each minute's highest, average and lowest CPU temperature while Gaming Enjoyer runs. Kept for 90 days.",
+            });
+        return items.Count > count;
     }
 
     private async Task EnableCpuTemperatureAsync(bool installed)
@@ -747,6 +767,7 @@ internal sealed class TrayApp : ApplicationContext
         _tray.Visible = false;
         _tray.Dispose();
         _pcLoad.Dispose();
+        _cpuTempLog.Dispose();
         _relay.Dispose();
         _play.Dispose();
         _sync.Dispose();
