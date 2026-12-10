@@ -30,7 +30,7 @@ first home; the goal is to grow it into one of the best blockers around.
   `popout`, then the 360p `autoplay`). Tested 2026-11-22 from Australia: ad-free 720p/1080p through 30 s and 2 min
   20 s breaks.
   - If every copy has the ad, the ad segments are blanked out (`Hls.BlankAds`). Each stays in the playlist, but its
-    address is marked (`https://<its host>/advoid-blank/...`), and the host answers it with `Hls.BlankSegment`, two
+    address is marked (`https://<its host>/advoid-blank/...`), and the host answers it with `Hls.BlankFor(url)`, two
     seconds of black, silent video. So the picture goes black for the break. The host must answer these requests
     whatever the method: Twitch's player fetches segments with POST as well as GET. If a marked request ever got
     through, the CDN would answer 404, not the ad.
@@ -38,8 +38,11 @@ first home; the goal is to grow it into one of the best blockers around.
     out an all-ad pre-roll leaves) for the channel going offline. The page shows its offline screen and pauses the
     stream about 45 s after it comes back. Twitch's player also won't fetch a `data:` segment (error #2000) and drops
     a segment address's query string, which is why the mark goes in the path. Each blank gets its own
-    `#EXT-X-DISCONTINUITY`, because they all have the same timestamps. fMP4 streams (`#EXT-X-MAP`) still get the ads
-    cut out, because the blank is MPEG-TS.
+    `#EXT-X-DISCONTINUITY`, because they all have the same timestamps.
+  - Twitch serves some channels in MPEG-TS and others (about a third of the top ones on 2026-12-11) in fragmented MP4,
+    where `#EXT-X-MAP` names a setup file. Those get an MP4 blank: the ad's map is marked too (`advoid-blank-init`, its
+    segments `advoid-blank-mp4`), and the stream's own map is back in force after the ad. The MP4 blank is H.264, so
+    ads in an HEVC or AV1 stream in that format are still cut out.
   - Since December 2026, opening a stream usually brings a pre-roll of about a minute (ads titled `FT|…`, `Amazon|…`,
     `DCM|…`). Every fresh copy carries the same pre-roll, whatever the player type or platform, so that break is
     blanked rather than swapped.

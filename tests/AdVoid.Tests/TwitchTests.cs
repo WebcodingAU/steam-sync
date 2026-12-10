@@ -54,6 +54,7 @@ public class TwitchTests
         #EXTINF:2.000,Amazon|2474283100495.0
         https://x.hls.ttvnw.net/v1/segment/ad2
         #EXT-X-DISCONTINUITY
+        #EXT-X-MAP:URI="https://x.hls.ttvnw.net/v1/segment/liveinit"
         #EXT-X-PROGRAM-DATE-TIME:2026-11-21T12:58:37.984Z
         #EXTINF:2.000,live
         https://x.hls.ttvnw.net/v1/segment/live3
@@ -229,10 +230,60 @@ public class TwitchTests
     }
 
     [Fact]
-    public void FragmentedMp4AdsAreStillCutOut()
+    public void FragmentedMp4AdsGetAnMp4Blank()
     {
-        // The blank is MPEG-TS; an fMP4 stream (#EXT-X-MAP) couldn't play it.
-        Assert.Equal(Hls.StripAds(MidRoll), Hls.BlankAds(MidRoll));
+        // An fMP4 stream's segments only play with the setup file their #EXT-X-MAP names: the ad's is blanked with
+        // it, and the stream's own is back in force after the ad.
+        const string host = "https://x.hls.ttvnw.net/";
+        Assert.Equal($"""
+            #EXTM3U
+            #EXT-X-VERSION:6
+            #EXT-X-TARGETDURATION:5
+            #EXT-X-MEDIA-SEQUENCE:100
+            #EXT-X-DISCONTINUITY
+            #EXT-X-MAP:URI="{host}advoid-blank-init/v1/segment/adinit"
+            #EXT-X-PROGRAM-DATE-TIME:2026-11-21T12:58:33.984Z
+            #EXTINF:2.000,Amazon|2474283100495.0
+            {host}advoid-blank-mp4/v1/segment/ad1
+            #EXT-X-DISCONTINUITY
+            #EXT-X-PROGRAM-DATE-TIME:2026-11-21T12:58:35.984Z
+            #EXTINF:2.000,Amazon|2474283100495.0
+            {host}advoid-blank-mp4/v1/segment/ad2
+            #EXT-X-DISCONTINUITY
+            #EXT-X-MAP:URI="{host}v1/segment/liveinit"
+            #EXT-X-PROGRAM-DATE-TIME:2026-11-21T12:58:37.984Z
+            #EXTINF:2.000,live
+            {host}v1/segment/live3
+
+            """.Replace("\r", ""), Hls.BlankAds(MidRoll, "avc1.4D401F"));
+        Assert.False(Hls.HasAds(Hls.BlankAds(MidRoll)));
+    }
+
+    [Fact]
+    public void AnAllAdMp4PreRollKeepsItsSegments()
+    {
+        // As kaicenat opened on 2026-12-11: nothing but ads, then the stream's map a poll before its first segment.
+        var allAds = MidRoll[..MidRoll.IndexOf("#EXT-X-PROGRAM-DATE-TIME:2026-11-21T12:58:37.984Z", StringComparison.Ordinal)];
+        var blanked = Hls.BlankAds(allAds);
+        Assert.Equal(2, blanked.Split('\n').Count(l => l.StartsWith("#EXTINF:")));
+        Assert.DoesNotContain("liveinit", blanked);
+        Assert.DoesNotContain("#EXTINF", Hls.StripAds(allAds)); // what an empty cut would have left
+    }
+
+    [Fact]
+    public void Mp4AdsInAnotherCodecAreStillCutOut() =>
+        Assert.Equal(Hls.StripAds(MidRoll), Hls.BlankAds(MidRoll, "hev1.1.6.L150"));
+
+    [Fact]
+    public void AnswersEachBlankWithItsOwnFile()
+    {
+        static string Box(ReadOnlyMemory<byte> file) => System.Text.Encoding.ASCII.GetString(file.Span[4..8]);
+        Assert.Equal("video/mp2t", Hls.BlankFor("https://x.ttvnw.net/advoid-blank/v1/a.ts")!.Value.ContentType);
+        Assert.Equal(0x47, Hls.BlankFor("https://x.ttvnw.net/advoid-blank/v1/a.ts")!.Value.Body.Span[0]);
+        Assert.Equal("ftyp", Box(Hls.BlankFor("https://x.ttvnw.net/advoid-blank-init/v1/a.mp4")!.Value.Body));
+        Assert.Equal("moof", Box(Hls.BlankFor("https://x.ttvnw.net/advoid-blank-mp4/v1/a.mp4")!.Value.Body));
+        Assert.Null(Hls.BlankFor("https://x.ttvnw.net/v1/a.mp4"));
+        Assert.Null(Hls.BlankFor("https://x.ttvnw.net/v1/advoid-blank/a.mp4"));
     }
 
     [Theory]

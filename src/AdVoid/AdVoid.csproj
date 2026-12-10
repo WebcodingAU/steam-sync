@@ -14,6 +14,9 @@
     <EmbeddedResource Include="Scriptlets\*.js" LogicalName="AdVoid.Scriptlets.%(Filename)%(Extension)" />
     <!-- Two seconds of black, silent video: what the host answers Twitch ad segments blanked out by Hls.BlankAds with. -->
     <EmbeddedResource Include="Twitch\blank.ts" LogicalName="AdVoid.Twitch.blank.ts" />
+    <!-- The same for streams in fragmented MP4: the setup file and the segment. -->
+    <EmbeddedResource Include="Twitch\blank-init.mp4" LogicalName="AdVoid.Twitch.blank-init.mp4" />
+    <EmbeddedResource Include="Twitch\blank.m4s" LogicalName="AdVoid.Twitch.blank.m4s" />
     <InternalsVisibleTo Include="AdVoid.Tests" />
   </ItemGroup>
 
