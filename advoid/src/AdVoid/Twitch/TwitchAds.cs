@@ -42,7 +42,7 @@ public enum PlaylistKind { None, Master, Media }
 /// <c>popout</c> and the 360p <c>autoplay</c> anonymously. A copy is only used in the same codec as what the player is
 /// playing: a player can't switch codecs mid-stream (it goes black). With no copy to use, the ad segments are blanked
 /// out (see <see cref="Hls.BlankAds"/>): the picture goes black for the break instead of showing it, and the host
-/// answers the blanked segments with <see cref="Hls.BlankSegment"/>. Since December 2026 that is the usual case for the
+/// answers the blanked addresses with <see cref="Hls.BlankFor"/>. Since December 2026 that is the usual case for the
 /// pre-roll when a stream is opened: every fresh copy starts with the same pre-roll (about a minute of ads, titled
 /// <c>FT|…</c>, <c>Amazon|…</c>, <c>DCM|…</c>), whichever player type or platform it is asked for.</para>
 /// <para>Once a channel has been switched to a copy, it stays on it (every quality, from then on): a stream that
@@ -231,7 +231,7 @@ public sealed partial class TwitchAds(HttpClient http)
             Log?.Invoke($"Twitch: ad break on {known.Login} ({what}): no ad-free copy in that codec, blanking the ad out (the picture goes black)");
         brk.Shown = "cut";
         Interlocked.Increment(ref _stripped);
-        return new(200, "OK", Hls.BlankAds(body), headers, PlaylistAction.Stripped);
+        return new(200, "OK", Hls.BlankAds(body, known.Variant.Codec), headers, PlaylistAction.Stripped);
     }
 
     // The same quality (same codec) from another copy of the stream, or null if it has none, has the ad too, or fails.

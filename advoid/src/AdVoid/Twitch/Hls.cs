@@ -123,50 +123,91 @@ public static partial class Hls
     /// The playlist with its ad segments and ad markers taken out. The media sequence number is moved on by the
     /// segments removed ahead of the first one kept, so the player still sees later segments as new. With nothing but
     /// ads, what's left is an empty playlist. Twitch's player takes that for the channel going offline (since December
-    /// 2026), so <see cref="BlankAds"/> is what AdVoid answers the player with; this is kept for fMP4 streams.
+    /// 2026), so <see cref="BlankAds"/> is what AdVoid answers the player with; this is kept for what it can't blank.
     /// </summary>
     public static string StripAds(string mediaPlaylist) => CutAds(mediaPlaylist, blank: false);
 
     /// <summary>
-    /// The playlist with each ad segment pointed at <see cref="BlankSegment"/> instead (its address marked with
-    /// <see cref="BlankUrl"/>, for the host to answer), and the ad markers and prefetch hints taken out. The player
+    /// The playlist with each ad segment pointed at a blank instead (its address marked with <see cref="BlankUrl"/>, for
+    /// the host to answer with <see cref="BlankFor"/>), and the ad markers and prefetch hints taken out. The player
     /// keeps its timeline and plays a black, silent picture for the ad's length. An empty playlist would be simpler,
     /// but Twitch's player (since December 2026) takes a playlist with no segments for the channel going offline: the
-    /// page shows its offline screen and pauses the stream about 45 s after it comes back. Streams in fragmented MP4
-    /// (with <c>#EXT-X-MAP</c>) can't take the MPEG-TS blank, so their ads are cut out as before.
+    /// page shows its offline screen and pauses the stream about 45 s after it comes back, or never plays it at all.
     /// </summary>
-    public static string BlankAds(string mediaPlaylist) =>
-        mediaPlaylist.Contains("#EXT-X-MAP:", StringComparison.Ordinal) ? StripAds(mediaPlaylist) : CutAds(mediaPlaylist, blank: true);
+    /// <remarks>
+    /// Twitch serves some channels in MPEG-TS and others in fragmented MP4, where an <c>#EXT-X-MAP</c> names the file
+    /// with the decoder setup for the segments after it. The ad's own map is pointed at a blank too, and the stream's
+    /// map is put back after the ad.
+    /// </remarks>
+    /// <param name="codec">The stream's video codec, when known. The fragmented MP4 blank is H.264 and has only been tried
+    /// in H.264 streams, so ads in an HEVC or AV1 one in that format are cut out as before (<see cref="StripAds"/>).</param>
+    public static string BlankAds(string mediaPlaylist, string codec = "") =>
+        mediaPlaylist.Contains("#EXT-X-MAP:", StringComparison.Ordinal) && codec.Length > 0 && CodecFamily(codec) != "avc"
+            ? StripAds(mediaPlaylist) : CutAds(mediaPlaylist, blank: true);
 
     /// <summary>
-    /// Two seconds of black, silent 64x36 H.264/AAC video in MPEG-TS: what the host answers a <see cref="BlankUrl"/>
-    /// with. Made for AdVoid with <c>ffmpeg -f lavfi -i color=black:s=64x36:r=2 -f lavfi -i anullsrc=r=48000:cl=stereo
-    /// -t 2 -c:v libx264 -profile:v baseline -crf 51 -g 4 -pix_fmt yuv420p -c:a aac -b:a 16k -f mpegts blank.ts</c>.
+    /// Two seconds of black, silent 64x36 H.264/AAC video in MPEG-TS. Made for AdVoid with <c>ffmpeg -f lavfi -i
+    /// color=black:s=64x36:r=2 -f lavfi -i anullsrc=r=48000:cl=stereo -t 2 -c:v libx264 -profile:v baseline -crf 51 -g 4
+    /// -pix_fmt yuv420p -c:a aac -b:a 16k -f mpegts blank.ts</c>.
     /// </summary>
-    public static ReadOnlyMemory<byte> BlankSegment { get; } = LoadBlank();
-
-    private const string BlankMark = "/advoid-blank";
+    public static ReadOnlyMemory<byte> BlankSegment { get; } = LoadBlank("blank.ts");
 
     /// <summary>
-    /// A segment's address marked as one to answer with <see cref="BlankSegment"/>, or null if it isn't an absolute
-    /// https address. The mark goes at the start of the path, on the segment's own host: Twitch's player won't fetch a
+    /// The same in fragmented MP4, laid out like Twitch's (audio is track 1, video track 2): the setup file an
+    /// <c>#EXT-X-MAP</c> names. Made for AdVoid with <c>ffmpeg -f lavfi -i anullsrc=r=48000:cl=stereo -f lavfi -i
+    /// color=black:s=64x36:r=2 -t 2 -map 0:a -map 1:v -c:a aac -b:a 16k -c:v libx264 -profile:v main -crf 51 -g 4 -bf 0
+    /// -pix_fmt yuv420p -video_track_timescale 1000000 -movflags +empty_moov+default_base_moof+frag_keyframe blank.mp4</c>,
+    /// then split: ftyp and moov are this file, moof and mdat are <see cref="BlankMp4Segment"/>.
+    /// </summary>
+    public static ReadOnlyMemory<byte> BlankMp4Init { get; } = LoadBlank("blank-init.mp4");
+
+    /// <summary>The fragmented MP4 segment that goes with <see cref="BlankMp4Init"/>.</summary>
+    public static ReadOnlyMemory<byte> BlankMp4Segment { get; } = LoadBlank("blank.m4s");
+
+    /// <summary>
+    /// What the host must answer a request for <paramref name="url"/> with, whatever its method, when it's an address
+    /// <see cref="BlankAds"/> marked. Null for any other address.
+    /// </summary>
+    public static (ReadOnlyMemory<byte> Body, string ContentType)? BlankFor(string url) => BlankMarkOf(url) switch
+    {
+        BlankMark => (BlankSegment, "video/mp2t"),
+        BlankInitMark => (BlankMp4Init, "video/mp4"),
+        BlankMp4Mark => (BlankMp4Segment, "video/mp4"),
+        _ => null,
+    };
+
+    private const string BlankMark = "/advoid-blank", BlankInitMark = "/advoid-blank-init", BlankMp4Mark = "/advoid-blank-mp4";
+
+    /// <summary>
+    /// An MPEG-TS segment's address marked as one to answer with <see cref="BlankSegment"/>, or null if it isn't an
+    /// absolute https address. The mark goes at the start of the path, on the segment's own host: Twitch's player won't fetch a
     /// data: address (error #2000), and it drops a segment address's query string. If a host ever let a marked request
     /// through, the CDN would answer 404, not the ad.
     /// </summary>
-    public static string? BlankUrl(string segmentUrl) =>
-        Uri.TryCreate(segmentUrl, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
-            ? $"https://{uri.Authority}{BlankMark}{uri.PathAndQuery}"
+    public static string? BlankUrl(string segmentUrl) => Marked(segmentUrl, BlankMark);
+
+    /// <summary>True for an address marked by <see cref="BlankAds"/> (a segment's or a map's): see <see cref="BlankFor"/>.</summary>
+    public static bool IsBlankUrl(string url) => BlankMarkOf(url) is not null;
+
+    private static string? Marked(string url, string mark) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
+            ? $"https://{uri.Authority}{mark}{uri.PathAndQuery}"
             : null;
 
-    /// <summary>True for an address made by <see cref="BlankUrl"/>.</summary>
-    public static bool IsBlankUrl(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
-        && uri.AbsolutePath.StartsWith(BlankMark + "/", StringComparison.Ordinal);
-
-    private static byte[] LoadBlank()
+    private static string? BlankMarkOf(string url)
     {
-        using var stream = typeof(Hls).Assembly.GetManifestResourceStream("AdVoid.Twitch.blank.ts")
-            ?? throw new InvalidOperationException("AdVoid.Twitch.blank.ts is missing from the assembly");
+        // Asked for every request the page makes: most are ruled out without parsing the address.
+        if (!url.Contains(BlankMark, StringComparison.Ordinal)) return null;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) return null;
+        foreach (var mark in (string[])[BlankMark, BlankInitMark, BlankMp4Mark])
+            if (uri.AbsolutePath.StartsWith(mark + "/", StringComparison.Ordinal)) return mark;
+        return null;
+    }
+
+    private static byte[] LoadBlank(string file)
+    {
+        using var stream = typeof(Hls).Assembly.GetManifestResourceStream("AdVoid.Twitch." + file)
+            ?? throw new InvalidOperationException($"AdVoid.Twitch.{file} is missing from the assembly");
         var bytes = new byte[stream.Length];
         stream.ReadExactly(bytes);
         return bytes;
@@ -179,6 +220,7 @@ public static partial class Hls
         var pending = new List<string>();  // the current segment's tags, until its URI says whether it's kept
         bool inSegments = false, segmentIsAd = false, keptAny = false, afterBlank = false;
         int removedBeforeFirstKept = 0;
+        string? map = null, writtenMap = null; // fMP4: the #EXT-X-MAP in force in the playlist, and in what's written
         foreach (var raw in Lines(mediaPlaylist))
         {
             var line = raw.TrimEnd();
@@ -194,17 +236,19 @@ public static partial class Hls
             if (line.StartsWith('#'))
             {
                 if (line.StartsWith("#EXTINF:", StringComparison.Ordinal)) segmentIsAd = IsAdTitle(line);
-                pending.Add(line);
+                if (line.StartsWith("#EXT-X-MAP:", StringComparison.Ordinal)) map = line; // written with the segment, below
+                else pending.Add(line);
                 continue;
             }
             // A segment URI: keep it with its tags, or drop them together (or keep them, pointed at the blank).
-            if (segmentIsAd && blank && BlankUrl(line) is { } blankUrl)
+            var blankMap = map is null ? null : BlankMap(map);
+            if (segmentIsAd && blank && (map is null || blankMap is not null)
+                && Marked(line, map is null ? BlankMark : BlankMp4Mark) is { } blankUrl)
             {
                 // Every blank has the same timestamps: a discontinuity before each tells the player to start afresh,
                 // or it would stack them on one another and stall.
                 if (!pending.Any(IsDiscontinuity)) body.Add("#EXT-X-DISCONTINUITY");
-                body.AddRange(pending);
-                body.Add(blankUrl);
+                WriteSegment(blankMap, blankUrl);
                 keptAny = true;
                 afterBlank = true;
             }
@@ -213,8 +257,7 @@ public static partial class Hls
             {
                 // Back from the blank to the stream: its timestamps again.
                 if (afterBlank && !pending.Any(IsDiscontinuity)) body.Add("#EXT-X-DISCONTINUITY");
-                body.AddRange(pending);
-                body.Add(line);
+                WriteSegment(map, line);
                 keptAny = true;
                 afterBlank = false;
             }
@@ -232,7 +275,23 @@ public static partial class Hls
         }
         foreach (var line in body) output.Append(line).Append('\n');
         return output.ToString();
+
+        // The segment with its tags, and its map when that isn't the one already in force: after any discontinuity,
+        // before the rest, as Twitch writes it.
+        void WriteSegment(string? itsMap, string uri)
+        {
+            var at = pending.FindLastIndex(IsDiscontinuity) + 1;
+            body.AddRange(pending.Take(at));
+            if (itsMap is not null && itsMap != writtenMap) body.Add(itsMap);
+            writtenMap = itsMap;
+            body.AddRange(pending.Skip(at));
+            body.Add(uri);
+        }
     }
+
+    // An ad's #EXT-X-MAP pointed at the blank's setup file, or null if its address can't be marked.
+    private static string? BlankMap(string map) =>
+        Attribute(map, "URI") is { } uri && Marked(uri, BlankInitMark) is { } marked ? $"#EXT-X-MAP:URI=\"{marked}\"" : null;
 
     // "#EXTINF:2.000,live" is the stream; "#EXTINF:2.000,Amazon|123" is an ad. An empty title counts as the stream.
     private static bool IsAdTitle(string extinf)
