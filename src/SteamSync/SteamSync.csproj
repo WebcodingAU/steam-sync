@@ -30,6 +30,7 @@
     <EmbeddedResource Include="Spotify\glassbar.js" LogicalName="SteamSync.glassbar.js" />
     <EmbeddedResource Include="Scripts\youtube-dislikes.js" LogicalName="SteamSync.youtube-dislikes.js" />
     <EmbeddedResource Include="Scripts\library-stats.js" LogicalName="SteamSync.library-stats.js" />
+    <EmbeddedResource Include="Scripts\library-update.js" LogicalName="SteamSync.library-update.js" />
   </ItemGroup>
 
   <!-- The limiter behind "Prevent clipping" (limiter\limiter.c): a native VST2 plugin, because Equalizer APO loads it into

@@ -54,6 +54,9 @@ internal sealed class TrayApp : ApplicationContext
     private readonly RegisteredWaitHandle _openWait;
     private readonly Updater _updater = new();
     private readonly ToolStripMenuItem _updateItem = new() { Visible = false };
+    private SyncStatus _syncStatus = null!; // set by Render, from the constructor on
+    private Icon? _progressIcon;            // the tray icon with the update's download progress drawn on it
+    private string? _announced;             // the ready update the balloon has told about
     private LibraryWindow? _library;
     private readonly Dictionary<WatchSite, WatchWindow> _watch = [];
     private readonly GlobalHotkeys _hotkeys = new(); // Shift+F1 YouTube, Shift+F2 Twitch, from any app
@@ -163,13 +166,8 @@ internal sealed class TrayApp : ApplicationContext
         _oldHelperItem.Visible = OldPingHelper.IsInstalled;
         _relayItem.Visible = GameRelay.IsSetUp || GameRelay.CanSetUp;
 
-        _updateItem.Click += (_, _) => _updater.RestartToUpdate();
-        _updater.UpdateReady += version => _ui.Post(_ =>
-        {
-            _updateItem.Text = $"Restart to update to {version}";
-            _updateItem.Visible = true;
-            _tray.ShowBalloonTip(5000, AppInfo.Name, $"Version {version} is ready. It installs next time {AppInfo.Name} starts, or use \"Restart to update\" in this menu.", ToolTipIcon.Info);
-        }, null);
+        _updateItem.Click += (_, _) => RestartToUpdate(openLibrary: _library is not null);
+        _updater.Changed += () => _ui.Post(_ => ShowUpdateState(), null);
         _tray.DoubleClick += (_, _) => OpenLibrary();
         _openWait = ThreadPool.RegisterWaitForSingleObject(openSignal, (_, _) => _ui.Post(_ => OpenLibrary(), null), null, Timeout.Infinite, executeOnlyOnce: false);
 
@@ -201,8 +199,10 @@ internal sealed class TrayApp : ApplicationContext
     {
         if (_library is null || _library.IsDisposed)
         {
-            _library = new LibraryWindow(_config, _spotify);
+            _library = new LibraryWindow(_config, _updater, _spotify);
             _library.FormClosed += (_, _) => _library = null;
+            // The header's "Restart to update" button. Posted, so the window isn't closed from inside its own page's message.
+            _library.RestartToUpdateClicked += () => _ui.Post(_ => RestartToUpdate(openLibrary: true), null);
             _library.Show();
         }
         else if (_library.WindowState == FormWindowState.Minimized)
@@ -354,14 +354,83 @@ internal sealed class TrayApp : ApplicationContext
 
     private void Render(SyncStatus s)
     {
-        _tray.Icon = _icons[s.State];
-        // Synced reads as a green dot and the word; anything else says what's going on.
-        _tray.Text = Truncate($"{AppInfo.Name} — {(s.State == SyncState.Synced && s.LastSuccess is not null ? "🟢 Synced" : s.Message)}", 127);
+        _syncStatus = s;
+        RenderTray();
         _statusItem.Text = s.Message;
         _lastSyncItem.Text = s.LastSuccess is { } t ? $"Last synced {t:HH:mm} ({s.GameCount} games)" : "Not synced yet";
         _syncNowItem.Enabled = _sync.IsPaired && s.State != SyncState.Syncing;
         _pairItem.Text = _sync.IsPaired ? "Unpair this PC" : "Pair this PC…";
         _pairItem.Enabled = s.State != SyncState.NotConfigured;
+    }
+
+    // The tray icon and its tooltip: the sync state, plus a progress bar along the icon's foot and a line with the
+    // percentage while an update downloads.
+    private void RenderTray()
+    {
+        var s = _syncStatus;
+        // Synced reads as a green dot and the word; anything else says what's going on.
+        var text = Truncate($"{AppInfo.Name} — {(s.State == SyncState.Synced && s.LastSuccess is not null ? "🟢 Synced" : s.Message)}", 100);
+        var previous = _progressIcon;
+        if (_updater.Downloading is not null)
+        {
+            _progressIcon = TrayIcons.WithProgress(_icons[s.State], _updater.Percent);
+            _tray.Icon = _progressIcon;
+            _tray.Text = $"{text}\nDownloading update… {_updater.Percent}%";
+        }
+        else
+        {
+            _progressIcon = null;
+            _tray.Icon = _icons[s.State];
+            _tray.Text = text;
+        }
+        previous?.Dispose(); // only once the tray holds the new one
+    }
+
+    // The menu's update item follows the updater, as in Simple LLM: the download's progress while it runs, then
+    // "Restart to update", which a balloon announces once.
+    private void ShowUpdateState()
+    {
+        RenderTray();
+        if (_updater.Ready is { } ready)
+        {
+            _updateItem.Text = $"Restart to update to {ready}";
+            _updateItem.Enabled = _updateItem.Visible = true;
+            if (_announced == ready) return;
+            _announced = ready;
+            _tray.ShowBalloonTip(5000, AppInfo.Name, $"Version {ready} is ready. It installs next time {AppInfo.Name} starts, "
+                + "or use \"Restart to update\" in the Library window or this menu.", ToolTipIcon.Info);
+        }
+        else if (_updater.Downloading is { } version)
+        {
+            _updateItem.Text = $"Downloading update {version}… {_updater.Percent}%";
+            _updateItem.Enabled = false;
+            _updateItem.Visible = true;
+        }
+        else
+        {
+            _updateItem.Visible = false;
+        }
+    }
+
+    /// <summary>
+    /// Installs the downloaded update and starts the new version, with the Library window open again if
+    /// <paramref name="openLibrary"/>. The window closes first, so it keeps its size and place.
+    /// </summary>
+    private void RestartToUpdate(bool openLibrary)
+    {
+        if (_updater.Ready is null) return;
+        _library?.Close();
+        _tray.Visible = false; // gone at once, rather than left in the tray until the mouse passes over it
+        try
+        {
+            _updater.RestartToUpdate(openLibrary);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Restart to update failed", ex);
+            _tray.Visible = true;
+            _tray.ShowBalloonTip(5000, AppInfo.Name, $"The update couldn't be installed: {ex.Message}", ToolTipIcon.Warning);
+        }
     }
 
     private void TogglePairing()
@@ -813,5 +882,25 @@ internal static class TrayIcons
             try { return (Icon)Icon.FromHandle(handle).Clone(); }
             finally { DestroyIcon(handle); }
         }
+    }
+
+    /// <summary>
+    /// <paramref name="icon"/> with a progress bar along its foot (an update downloading): green on a dark track, so it
+    /// reads on light and dark taskbars.
+    /// </summary>
+    public static Icon WithProgress(Icon icon, int percent)
+    {
+        using var bmp = icon.ToBitmap();
+        using (var g = Graphics.FromImage(bmp))
+        {
+            float size = bmp.Width, height = MathF.Max(3f, MathF.Round(size / 5f)), top = size - height;
+            using var track = new SolidBrush(Color.FromArgb(235, 24, 26, 32));
+            using var fill = new SolidBrush(Color.FromArgb(34, 197, 94));
+            g.FillRectangle(track, 0, top, size, height);
+            g.FillRectangle(fill, 0, top, size * Math.Clamp(percent, 0, 100) / 100f, height);
+        }
+        var handle = bmp.GetHicon();
+        try { return (Icon)Icon.FromHandle(handle).Clone(); }
+        finally { DestroyIcon(handle); }
     }
 }

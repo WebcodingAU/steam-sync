@@ -29,7 +29,9 @@ temperatures, memory, the Windows drive's space, and how fast the disks read and
 is open (`LiveStats.cs` measures; `Scripts/library-stats.js` draws them, in the site's colours).
 - The CPU temperature comes from PawnIO through the relay helper, MSI Afterburner or HWiNFO; the GPU's from NVIDIA's driver.
 - **READ** and **WRITE** are every physical disk together (Windows' `PhysicalDisk(_Total)` counters, as in Task
-  Manager), averaged over the 2 seconds, so a game loading from its own drive shows too.
+  Manager), averaged over the 2 seconds, so a game loading from its own drive shows too. Their bars are on a log scale
+  (empty at 64 KB/s, a quarter at 1 MB/s, half at 10 MB/s, full at 2 GB/s): grey under 1 MB/s, green, yellow from
+  100 MB/s, red from 500 MB/s.
 - Bars turn orange from 70% and red from 90%, and temperatures from 75°C and 85°C.
 - Where the header's buttons leave too little room, the GB figures go first, then READ and WRITE, then the whole panel.
 
@@ -43,8 +45,11 @@ PC, then run `./release.ps1` (no `-Channel`) to release that version to everyone
 pack either channel (Run workflow → channel).
 
 `./release.ps1` builds, packs (Velopack) and publishes `<Version>` from the csproj to the releases repo;
-installed copies download it in the background and install it on their next start (or via
-**Restart to update** in the tray menu). `./release.ps1 -NoUpload` only builds the installer locally.
+installed copies download it in the background and install it on their next start. While it downloads, the tray icon
+has a green progress bar along its foot, and its tooltip and menu show the percentage. Once it's ready, a balloon says
+so, and a purple **Restart to update** button appears first among the buttons at the right of the Library window's
+header (`Scripts/library-update.js`), as in Simple LLM; the tray menu has it too. From the Library window, the app
+comes back with the Library open. `./release.ps1 -NoUpload` only builds the installer locally.
 With `GAMING_ENJOYER_SIGN_THUMBPRINT` set to a code signing certificate's thumbprint, the release is
 signed, and the script stops before uploading if the signature isn't valid.
 

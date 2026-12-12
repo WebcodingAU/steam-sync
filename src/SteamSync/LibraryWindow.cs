@@ -91,8 +91,23 @@ internal sealed class LibraryWindow : Form
         return new StreamReader(script).ReadToEnd();
     });
 
-    public LibraryWindow(AppConfig config, SpotifyPlayer? spotify = null)
+    // "Restart to update" in the site's header once an update has downloaded (Scripts/library-update.js), as Simple LLM
+    // shows it in its toolbar. The click comes back as RestartToUpdateClicked; the tray app restarts.
+    private static readonly Lazy<string> UpdateScript = new(() =>
     {
+        using var script = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("SteamSync.library-update.js")!;
+        return new StreamReader(script).ReadToEnd();
+    });
+    private readonly Updater _updater;
+
+    /// <summary>The header's "Restart to update" button was clicked (with an update ready).</summary>
+    public event Action? RestartToUpdateClicked;
+
+    public LibraryWindow(AppConfig config, Updater updater, SpotifyPlayer? spotify = null)
+    {
+        _updater = updater;
+        _updater.Changed += OnUpdaterChanged;
+        FormClosed += (_, _) => _updater.Changed -= OnUpdaterChanged;
         _spotify = spotify;
         var site = new Uri(config.WebsiteUrl);
         _home = new Uri(site, "/library.php");
@@ -220,6 +235,36 @@ internal sealed class LibraryWindow : Form
         ApplyTitleBarTheme();
     }
 
+    /// <summary>An update finished downloading: the page shows the button now (else on the next page load).</summary>
+    private void OnUpdaterChanged()
+    {
+        if (_updater.Ready is null || !IsHandleCreated || IsDisposed) return;
+        try { BeginInvoke(PostUpdateState); }
+        catch (InvalidOperationException) { } // the window is closing
+    }
+
+    /// <summary>Tells the site's page (Scripts/library-update.js) which update is ready, if one is.</summary>
+    private void PostUpdateState()
+    {
+        if (_updater.Ready is not { } version) return;
+        var core = _web.CoreWebView2;
+        if (core is null || !Uri.TryCreate(core.Source, UriKind.Absolute, out var page) || !_siteHosts.Contains(page.Host)) return;
+        var message = new JsonObject { ["type"] = "ge-update", ["version"] = version, ["current"] = AppInfo.Version };
+        try { core.PostWebMessageAsJson(message.ToJsonString()); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+    }
+
+    /// <summary>The header's "Restart to update" button.</summary>
+    private void OnUpdateMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        if (!Uri.TryCreate(e.Source, UriKind.Absolute, out var source) || !_siteHosts.Contains(source.Host)) return;
+        JsonObject? message;
+        try { message = JsonNode.Parse(e.WebMessageAsJson) as JsonObject; }
+        catch (JsonException) { return; }
+        if (message is null || (string?)message["type"] != "ge-update" || (string?)message["action"] != "restart") return;
+        if (_updater.Ready is not null) RestartToUpdateClicked?.Invoke();
+    }
+
     private void ApplyTitleBarTheme()
     {
         if (!IsHandleCreated) return;
@@ -305,6 +350,9 @@ internal sealed class LibraryWindow : Form
         _stats ??= new LiveStats();
         _statsTimer.Start();
         core.NavigationCompleted += (_, _) => SendStats(); // a new page gets numbers at once, not in up to 2 seconds
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(UpdateScript.Value.Replace("__HOSTS__", hosts));
+        core.WebMessageReceived += OnUpdateMessage;
+        core.NavigationCompleted += (_, _) => PostUpdateState();
         if (_spotify is not null)
         {
             await core.AddScriptToExecuteOnDocumentCreatedAsync(GlassBarScript.Value.Replace("__HOSTS__", hosts));
