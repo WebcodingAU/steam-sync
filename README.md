@@ -25,11 +25,13 @@ in a single-site window on the WebView2 (Edge) runtime that ships with Windows:
 Measured on the Library page (2026-10-14): ~310 MB open, ~30 MB unloaded, ~0% CPU when idle.
 
 **Live stats in the header:** next to the Gaming Enjoyer logo, the Library window shows CPU and GPU use with their
-temperatures, memory, and the Windows drive's space, every 2 seconds while the window is open (`LiveStats.cs` measures;
-`Scripts/library-stats.js` draws them, in the site's colours).
+temperatures, memory, the Windows drive's space, and how fast the disks read and write, every 2 seconds while the window
+is open (`LiveStats.cs` measures; `Scripts/library-stats.js` draws them, in the site's colours).
 - The CPU temperature comes from PawnIO through the relay helper, MSI Afterburner or HWiNFO; the GPU's from NVIDIA's driver.
+- **READ** and **WRITE** are every physical disk together (Windows' `PhysicalDisk(_Total)` counters, as in Task
+  Manager), averaged over the 2 seconds, so a game loading from its own drive shows too.
 - Bars turn orange from 70% and red from 90%, and temperatures from 75°C and 85°C.
-- Where the header's buttons leave too little room, the GB figures go first, then the whole panel.
+- Where the header's buttons leave too little room, the GB figures go first, then READ and WRITE, then the whole panel.
 
 ## Releasing
 

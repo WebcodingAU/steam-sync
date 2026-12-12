@@ -1,7 +1,7 @@
-// The Library window's live stats: CPU and GPU use with their temperatures, memory and the Windows drive, drawn in the
-// site's header right after the Gaming Enjoyer logo. The app (LiveStats) sends the numbers every 2 seconds as
-// { type: "ge-stats", ... }; this only draws them. Colours come from the site's own variables, so it follows the
-// light and dark themes. It hides itself on narrow windows, where the header has no room.
+// The Library window's live stats: CPU and GPU use with their temperatures, memory, the Windows drive, and how fast the
+// disks read and write, drawn in the site's header right after the Gaming Enjoyer logo. The app (LiveStats) sends the
+// numbers every 2 seconds as { type: "ge-stats", ... }; this only draws them. Colours come from the site's own variables,
+// so it follows the light and dark themes. It hides itself on narrow windows, where the header has no room.
 (() => {
   "use strict";
   const hosts = __HOSTS__;
@@ -18,13 +18,20 @@
     .ge-stats .fill.warm { background: #f5a623; } .ge-stats .fill.hot { background: #ef4444; }
     .ge-stats .pct { color: var(--text, #e7e9ee); text-align: right; font-weight: 600; }
     .ge-stats .extra.warm { color: #f5a623; } .ge-stats .extra.hot { color: #ef4444; font-weight: 600; }
+    .ge-stats .row.io { grid-template-columns: 38px 30px auto; }
+    .ge-stats [data-row="cpu"] { grid-area: 1 / 1; } .ge-stats [data-row="gpu"] { grid-area: 1 / 2; } .ge-stats [data-row="read"] { grid-area: 1 / 3; }
+    .ge-stats [data-row="ram"] { grid-area: 2 / 1; } .ge-stats [data-row="disk"] { grid-area: 2 / 2; } .ge-stats [data-row="write"] { grid-area: 2 / 3; }
     .ge-stats .row.none { display: none; }
     .ge-stats.compact [data-row="ram"] .extra, .ge-stats.compact [data-row="disk"] .extra { display: none; }
+    .ge-stats.no-io .row.io { display: none; }
     .ge-stats.hidden { display: none; }
     .site-header .brand-name { white-space: nowrap; }
     @media (max-width: 1100px) { .ge-stats { display: none; } }`;
 
-  const rows = ["cpu", "gpu", "ram", "disk"];
+  // Each row has its own cell, so one that can't be read leaves a gap instead of moving the others. READ and WRITE are
+  // a third column, which only exists while they show.
+  const rows = ["cpu", "gpu", "read", "ram", "disk", "write"];
+  const io = { read: "Read from the disks, all of them together", write: "Written to the disks, all of them together" };
   let panel = null;
 
   const ensure = () => {
@@ -42,9 +49,12 @@
     panel.setAttribute("aria-label", "This PC");
     for (const id of rows) {
       const row = document.createElement("div");
-      row.className = "row none";
+      row.className = io[id] ? "row io none" : "row none";
       row.dataset.row = id;
-      row.innerHTML = `<span class="label">${id.toUpperCase()}</span><span class="bar"><span class="fill"></span></span><span class="pct"></span><span class="extra"></span>`;
+      row.innerHTML = io[id]
+        ? `<span class="label">${id.toUpperCase()}</span><span class="pct"></span><span class="extra"></span>`
+        : `<span class="label">${id.toUpperCase()}</span><span class="bar"><span class="fill"></span></span><span class="pct"></span><span class="extra"></span>`;
+      if (io[id]) row.title = io[id];
       panel.appendChild(row);
     }
     brand.after(panel);
@@ -52,14 +62,16 @@
   };
 
   // The header's buttons sit to the right, and how much room they leave depends on the page and the window: when the
-  // panel would run under them, it drops the GB figures (temperatures stay), and hides when even that doesn't fit.
+  // panel would run under them, it drops the GB figures (temperatures stay), then the read and write speeds, and hides
+  // when even that doesn't fit.
   const fit = () => {
     if (!panel) return;
     const nav = document.querySelector(".site-header .nav-actions, .site-header nav");
-    panel.classList.remove("compact", "hidden");
+    panel.classList.remove("compact", "no-io", "hidden");
     if (!nav || getComputedStyle(nav).display === "none") return;
     const overlaps = () => panel.getBoundingClientRect().right > nav.getBoundingClientRect().left - 8;
     if (overlaps()) panel.classList.add("compact");
+    if (overlaps()) panel.classList.add("no-io");
     if (overlaps()) panel.classList.add("hidden");
   };
   window.addEventListener("resize", fit);
@@ -82,14 +94,34 @@
   const temp = (c) => c == null ? null : `${c}°C`;
   const gb = (used, total) => used == null || total == null ? null : `${used}/${total} GB`;
 
+  // Bytes a second as [number, unit], at most four digits: 0–999 KB/s, 1.0–9.9 MB/s, 10–999 MB/s, then GB/s.
+  const speed = (bps) => {
+    const kb = bps / 1024, mb = kb / 1024;
+    if (kb < 999.5) return [`${Math.round(kb)}`, "KB/s"];
+    if (mb < 9.95) return [mb.toFixed(1), "MB/s"];
+    if (mb < 999.5) return [`${Math.round(mb)}`, "MB/s"];
+    return [(mb / 1024).toFixed(1), "GB/s"];
+  };
+
+  const setRate = (id, bps) => {
+    const row = panel.querySelector(`[data-row="${id}"]`);
+    row.classList.toggle("none", bps == null);
+    if (bps == null) return;
+    const [number, unit] = speed(bps);
+    row.querySelector(".pct").textContent = number;
+    row.querySelector(".extra").textContent = unit;
+  };
+
   chrome.webview.addEventListener("message", (e) => {
     const s = e.data;
     if (s?.type !== "ge-stats" || !ensure()) return;
-    panel.title = "This PC: CPU and GPU use with their temperatures, memory, and the Windows drive";
+    panel.title = "This PC: CPU and GPU use with their temperatures, memory, the Windows drive, and how fast the disks read and write";
     setRow("cpu", s.cpu_pct, temp(s.cpu_temp_c), s.cpu_temp_c == null ? "" : level(s.cpu_temp_c, 75, 85));
     setRow("gpu", s.gpu_pct, temp(s.gpu_temp_c), s.gpu_temp_c == null ? "" : level(s.gpu_temp_c, 75, 83));
     setRow("ram", s.mem_pct, gb(s.mem_used_gb, s.mem_total_gb));
     setRow("disk", s.disk_pct, gb(s.disk_used_gb, s.disk_total_gb));
+    setRate("read", s.disk_read_bps);
+    setRate("write", s.disk_write_bps);
     fit();
   });
 })();
