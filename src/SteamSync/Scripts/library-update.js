@@ -1,5 +1,5 @@
 // "Restart to update" in the Library window, as Simple LLM shows it in its toolbar: once a new version has downloaded,
-// the app (LibraryWindow.PostUpdateState) sends { type: "ge-update", version, current } and this puts a purple button
+// the app (LibraryWindow.PostUpdateState) sends { type: "ge-update", version, current } and this puts an orange button
 // first among the buttons at the right of the site's header. A click sends { type: "ge-update", action: "restart" }; the
 // app installs the update and opens the Library again. It takes its size from the page's own buttons (.btn or .nav-btn),
 // so it lines up with them on old and new pages.
@@ -8,11 +8,13 @@
   const hosts = __HOSTS__;
   if (window.top !== window || !window.chrome?.webview || !hosts.includes(location.hostname.toLowerCase())) return;
 
+  // The site's own orange, as on its primary buttons (.btn-primary, .nav-btn-accent) and the logo: it follows the light
+  // and dark themes through --accent and --accent-2.
   const css = `
-    .site-header .ge-update { background: #6d4aff; border-color: #8a6eff; color: #fff; font-weight: 600; white-space: nowrap;
-      cursor: pointer; flex: none; }
-    .site-header .ge-update:hover { background: #7b5cff; border-color: #a08bff; color: #fff; }
-    .site-header .ge-update:disabled { opacity: .7; cursor: default; }`;
+    .site-header .ge-update { background: linear-gradient(135deg, var(--accent, #ff8c42), var(--accent-2, #ffc247));
+      border-color: transparent; color: #1a0d03; font-weight: 600; white-space: nowrap; cursor: pointer; flex: none; }
+    .site-header .ge-update:hover { filter: brightness(1.08); transform: translateY(-1px); border-color: transparent; color: #1a0d03; }
+    .site-header .ge-update:disabled { opacity: .7; cursor: default; filter: none; transform: none; }`;
 
   let button = null;
 

@@ -47,7 +47,7 @@ pack either channel (Run workflow → channel).
 `./release.ps1` builds, packs (Velopack) and publishes `<Version>` from the csproj to the releases repo;
 installed copies download it in the background and install it on their next start. While it downloads, the tray icon
 has a green progress bar along its foot, and its tooltip and menu show the percentage. Once it's ready, a balloon says
-so, and a purple **Restart to update** button appears first among the buttons at the right of the Library window's
+so, and an orange **Restart to update** button (the site's own orange) appears first among the buttons at the right of the Library window's
 header (`Scripts/library-update.js`), as in Simple LLM; the tray menu has it too. From the Library window, the app
 comes back with the Library open. `./release.ps1 -NoUpload` only builds the installer locally.
 With `GAMING_ENJOYER_SIGN_THUMBPRINT` set to a code signing certificate's thumbprint, the release is
