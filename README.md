@@ -25,13 +25,17 @@ in a single-site window on the WebView2 (Edge) runtime that ships with Windows:
 Measured on the Library page (2026-10-14): ~310 MB open, ~30 MB unloaded, ~0% CPU when idle.
 
 **Live stats in the header:** next to the Gaming Enjoyer logo, the Library window shows CPU and GPU use with their
-temperatures, memory, the Windows drive's space, and how fast the disks read and write, every 2 seconds while the window
-is open (`LiveStats.cs` measures; `Scripts/library-stats.js` draws them, in the site's colours).
+temperatures, memory, the Windows drive's space, and how hard the running game's drive reads and writes, every 2 seconds
+while the window is open (`LiveStats.cs` measures; `Scripts/library-stats.js` draws them, in the site's colours).
 - The CPU temperature comes from PawnIO through the relay helper, MSI Afterburner or HWiNFO; the GPU's from NVIDIA's driver.
-- **READ** and **WRITE** are every physical disk together (Windows' `PhysicalDisk(_Total)` counters, as in Task
-  Manager), averaged over the 2 seconds, so a game loading from its own drive shows too. Their bars are on a log scale
-  (empty at 64 KB/s, a quarter at 1 MB/s, half at 10 MB/s, full at 2 GB/s): grey under 1 MB/s, green, yellow from
-  100 MB/s, red from 500 MB/s.
+- **READ** and **WRITE** are the physical disk the running game is installed on, named in their labels (`G: READ`): the
+  game whose window is in front, else the one last in front, else the newest; with no game running, the Windows drive.
+  Windows' `PhysicalDisk(*)` counters, as in Task Manager, averaged over the 2 seconds.
+- Their bars say whether the game is maxing the drive out: the speed as a share of the fastest that disk has been seen to
+  read or write while the window was open (`%LOCALAPPDATA%\SteamSync\disk-peaks.json`, by drive letter, never under
+  500 MB/s so an idle disk doesn't look maxed by its first file; a game loading or a big copy teaches it the disk's
+  real speed). Grey when idle (under 1 MB/s), green, yellow from 70%, red from 90%. The tooltip has the numbers and Task
+  Manager's "Active time".
 - Bars turn orange from 70% and red from 90%, and temperatures from 75°C and 85°C.
 - Where the header's buttons leave too little room, the GB figures go first, then READ and WRITE, then the whole panel.
 
@@ -45,7 +49,9 @@ PC, then run `./release.ps1` (no `-Channel`) to release that version to everyone
 pack either channel (Run workflow → channel).
 
 `./release.ps1` builds, packs (Velopack) and publishes `<Version>` from the csproj to the releases repo;
-installed copies download it in the background and install it on their next start. While it downloads, the tray icon
+installed copies download it in the background and install it on their next start. They check a minute after starting
+and every 6 hours, and **Check for updates** in the tray menu checks at once (a balloon says when it's up to date or the
+check failed; the item reads "Checking for updates…" meanwhile). While it downloads, the tray icon
 has a green progress bar along its foot, and its tooltip and menu show the percentage. Once it's ready, a balloon says
 so, and an orange **Restart to update** button (the site's own orange) appears first among the buttons at the right of the Library window's
 header (`Scripts/library-update.js`), as in Simple LLM; the tray menu has it too. From the Library window, the app

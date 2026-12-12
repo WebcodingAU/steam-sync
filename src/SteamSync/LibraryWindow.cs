@@ -99,13 +99,15 @@ internal sealed class LibraryWindow : Form
         return new StreamReader(script).ReadToEnd();
     });
     private readonly Updater _updater;
+    private readonly PlayTracker _play; // the running game, whose disk the stats' READ and WRITE follow
 
     /// <summary>The header's "Restart to update" button was clicked (with an update ready).</summary>
     public event Action? RestartToUpdateClicked;
 
-    public LibraryWindow(AppConfig config, Updater updater, SpotifyPlayer? spotify = null)
+    public LibraryWindow(AppConfig config, Updater updater, PlayTracker play, SpotifyPlayer? spotify = null)
     {
         _updater = updater;
+        _play = play;
         _updater.Changed += OnUpdaterChanged;
         FormClosed += (_, _) => _updater.Changed -= OnUpdaterChanged;
         _spotify = spotify;
@@ -347,7 +349,7 @@ internal sealed class LibraryWindow : Form
         await core.AddScriptToExecuteOnDocumentCreatedAsync(ThemeScript.Replace("__HOSTS__", hosts));
         core.WebMessageReceived += OnThemeMessage;
         await core.AddScriptToExecuteOnDocumentCreatedAsync(StatsScript.Value.Replace("__HOSTS__", hosts));
-        _stats ??= new LiveStats();
+        _stats ??= new LiveStats(_play);
         _statsTimer.Start();
         core.NavigationCompleted += (_, _) => SendStats(); // a new page gets numbers at once, not in up to 2 seconds
         await core.AddScriptToExecuteOnDocumentCreatedAsync(UpdateScript.Value.Replace("__HOSTS__", hosts));

@@ -25,8 +25,20 @@ internal sealed class Updater : IDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile UpdateInfo? _ready;
 
-    /// <summary>Raised (on a worker thread) when a download starts, moves on a percent, ends, or an update is ready.</summary>
+    /// <summary>
+    /// Raised (on a worker thread) when a check starts or ends, a download starts or moves on a percent, or an update is
+    /// ready.
+    /// </summary>
     public event Action? Changed;
+
+    /// <summary>How a check went, for the tray's "Check for updates".</summary>
+    public enum Outcome { NotInstalled, AlreadyChecking, UpToDate, Ready, Failed }
+
+    /// <summary>Asking the releases repo what's new now.</summary>
+    public bool Checking { get; private set; }
+
+    /// <summary>Why the last check failed (offline, GitHub's rate limit…), for people.</summary>
+    public string? LastError { get; private set; }
 
     /// <summary>The version downloading now, or null.</summary>
     public string? Downloading { get; private set; }
@@ -65,46 +77,52 @@ internal sealed class Updater : IDisposable
         _timer.Change(FirstCheck, Interval);
     }
 
-    private async Task CheckAsync()
+    /// <summary>
+    /// Checks for a newer version and downloads it. The timer runs it every six hours and the tray's "Check for updates"
+    /// on demand; one at a time, so a second call while one runs gets <see cref="Outcome.AlreadyChecking"/>.
+    /// </summary>
+    public async Task<Outcome> CheckAsync()
     {
-        if (!await _gate.WaitAsync(0)) return;
+        if (!_manager.IsInstalled) return Outcome.NotInstalled;
+        if (!await _gate.WaitAsync(0)) return Outcome.AlreadyChecking;
         try
         {
-            if (_ready is not null) return; // already downloaded; it installs on the next start
+            if (_ready is not null) return Outcome.Ready; // already downloaded; it installs on the next start
+            Checking = true;
+            Changed?.Invoke();
             Log.Info($"Checking for updates ({(UpdateChannel.IsBeta ? "beta" : "stable")} channel)");
             var update = await _manager.CheckForUpdatesAsync();
-            if (update is null) return;
+            Checking = false;
+            if (update is null) return Outcome.UpToDate;
 
             var version = update.TargetFullRelease.Version.ToString();
             Log.Info($"Downloading update {version}");
             Downloading = version;
             Percent = 0;
             Changed?.Invoke();
-            try
+            await _manager.DownloadUpdatesAsync(update, percent =>
             {
-                await _manager.DownloadUpdatesAsync(update, percent =>
-                {
-                    percent = Math.Clamp(percent, 0, 100);
-                    if (percent == Percent) return;
-                    Percent = percent;
-                    Changed?.Invoke();
-                });
-                _ready = update;
-                Log.Info($"Update {version} downloaded; it installs on the next start");
-            }
-            finally
-            {
-                Downloading = null;
+                percent = Math.Clamp(percent, 0, 100);
+                if (percent == Percent) return;
+                Percent = percent;
                 Changed?.Invoke();
-            }
+            });
+            _ready = update;
+            Log.Info($"Update {version} downloaded; it installs on the next start");
+            return Outcome.Ready;
         }
         catch (Exception ex)
         {
             Log.Error("Update check failed", ex); // offline, rate-limited, etc.: the next check tries again
+            LastError = ex.Message;
+            return Outcome.Failed;
         }
         finally
         {
+            Checking = false;
+            Downloading = null;
             _gate.Release();
+            Changed?.Invoke();
         }
     }
 

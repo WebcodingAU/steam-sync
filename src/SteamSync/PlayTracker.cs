@@ -9,8 +9,8 @@ namespace SteamSync;
 /// <summary>One play session as record_play_sessions takes it (snake_case on the wire).</summary>
 internal sealed record PlaySession(Guid SessionId, string GameKey, string Name, DateTimeOffset StartedAt, DateTimeOffset EndedAt, bool Running);
 
-/// <summary>A game running at the last check, with the processes that matched it.</summary>
-internal sealed record RunningGame(string Key, string Name, IReadOnlyList<int> Pids);
+/// <summary>A game running at the last check, with the processes that matched it and its install folder.</summary>
+internal sealed record RunningGame(string Key, string Name, IReadOnlyList<int> Pids, string Folder);
 
 /// <summary>
 /// Notices games running on this PC and reports each session, for play time on games outside Steam and the
@@ -295,7 +295,7 @@ internal sealed class PlayTracker : IDisposable
 
         void Add(Target hit, int pid)
         {
-            if (!found.TryGetValue(hit.Key, out var game)) found[hit.Key] = game = new RunningGame(hit.Key, hit.Name, new List<int>());
+            if (!found.TryGetValue(hit.Key, out var game)) found[hit.Key] = game = new RunningGame(hit.Key, hit.Name, new List<int>(), hit.Folder);
             ((List<int>)game.Pids).Add(pid);
         }
     }

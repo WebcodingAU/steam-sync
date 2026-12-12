@@ -166,13 +166,18 @@ internal sealed class TrayApp : ApplicationContext
         _oldHelperItem.Visible = OldPingHelper.IsInstalled;
         _relayItem.Visible = GameRelay.IsSetUp || GameRelay.CanSetUp;
 
-        _updateItem.Click += (_, _) => RestartToUpdate(openLibrary: _library is not null);
+        _updateItem.Click += async (_, _) =>
+        {
+            if (_updater.Ready is not null) RestartToUpdate(openLibrary: _library is not null);
+            else await CheckForUpdatesAsync();
+        };
         _updater.Changed += () => _ui.Post(_ => ShowUpdateState(), null);
         _tray.DoubleClick += (_, _) => OpenLibrary();
         _openWait = ThreadPool.RegisterWaitForSingleObject(openSignal, (_, _) => _ui.Post(_ => OpenLibrary(), null), null, Timeout.Infinite, executeOnlyOnce: false);
 
         _sync.StatusChanged += s => _ui.Post(_ => Render(s), null);
         Render(_sync.Status);
+        ShowUpdateState();
         _sync.Start();
         _play.Start();
         _pcLoad.Start();
@@ -199,7 +204,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         if (_library is null || _library.IsDisposed)
         {
-            _library = new LibraryWindow(_config, _updater, _spotify);
+            _library = new LibraryWindow(_config, _updater, _play, _spotify);
             _library.FormClosed += (_, _) => _library = null;
             // The header's "Restart to update" button. Posted, so the window isn't closed from inside its own page's message.
             _library.RestartToUpdateClicked += () => _ui.Post(_ => RestartToUpdate(openLibrary: true), null);
@@ -386,29 +391,39 @@ internal sealed class TrayApp : ApplicationContext
         previous?.Dispose(); // only once the tray holds the new one
     }
 
-    // The menu's update item follows the updater, as in Simple LLM: the download's progress while it runs, then
-    // "Restart to update", which a balloon announces once.
+    // The menu's update item follows the updater, as in Simple LLM: "Check for updates", then "Checking for updates…" and
+    // the download's progress while they run, then "Restart to update", which a balloon announces once. A copy that isn't
+    // installed (a dev build) can't update, so it has none.
     private void ShowUpdateState()
     {
         RenderTray();
-        if (_updater.Ready is { } ready)
+        _updateItem.Visible = _updater.IsInstalled;
+        (_updateItem.Text, _updateItem.Enabled) = _updater switch
         {
-            _updateItem.Text = $"Restart to update to {ready}";
-            _updateItem.Enabled = _updateItem.Visible = true;
-            if (_announced == ready) return;
-            _announced = ready;
-            _tray.ShowBalloonTip(5000, AppInfo.Name, $"Version {ready} is ready. It installs next time {AppInfo.Name} starts, "
-                + "or use \"Restart to update\" in the Library window or this menu.", ToolTipIcon.Info);
-        }
-        else if (_updater.Downloading is { } version)
+            { Ready: { } ready } => ($"Restart to update to {ready}", true),
+            { Downloading: { } version } => ($"Downloading update {version}… {_updater.Percent}%", false),
+            { Checking: true } => ("Checking for updates…", false),
+            _ => ("Check for updates", true),
+        };
+        if (_updater.Ready is not { } readyVersion || _announced == readyVersion) return;
+        _announced = readyVersion;
+        _tray.ShowBalloonTip(5000, AppInfo.Name, $"Version {readyVersion} is ready. It installs next time {AppInfo.Name} starts, "
+            + "or use \"Restart to update\" in the Library window or this menu.", ToolTipIcon.Info);
+    }
+
+    /// <summary>"Check for updates": checks now, and says so when there's nothing new or the check failed.</summary>
+    private async Task CheckForUpdatesAsync()
+    {
+        // On a worker thread: Velopack does some of its work before its first await.
+        switch (await Task.Run(() => _updater.CheckAsync()))
         {
-            _updateItem.Text = $"Downloading update {version}… {_updater.Percent}%";
-            _updateItem.Enabled = false;
-            _updateItem.Visible = true;
-        }
-        else
-        {
-            _updateItem.Visible = false;
+            case Updater.Outcome.UpToDate:
+                _tray.ShowBalloonTip(4000, AppInfo.Name, $"{AppInfo.Name} {AppInfo.Version} is up to date.", ToolTipIcon.Info);
+                break;
+            case Updater.Outcome.Failed:
+                _tray.ShowBalloonTip(5000, AppInfo.Name, $"Couldn't check for updates: {_updater.LastError}", ToolTipIcon.Warning);
+                break;
+            // Ready: ShowUpdateState's balloon says so. AlreadyChecking: the menu shows how that check is going.
         }
     }
 

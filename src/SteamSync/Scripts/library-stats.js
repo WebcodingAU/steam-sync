@@ -1,5 +1,5 @@
-// The Library window's live stats: CPU and GPU use with their temperatures, memory, the Windows drive, and how fast the
-// disks read and write, drawn in the site's header right after the Gaming Enjoyer logo. The app (LiveStats) sends the
+// The Library window's live stats: CPU and GPU use with their temperatures, memory, the Windows drive, and how hard the
+// running game's drive is reading and writing, drawn in the site's header right after the Gaming Enjoyer logo. The app (LiveStats) sends the
 // numbers every 2 seconds as { type: "ge-stats", ... }; this only draws them. Colours come from the site's own variables,
 // so it follows the light and dark themes. It hides itself on narrow windows, where the header has no room.
 (() => {
@@ -18,7 +18,7 @@
     .ge-stats .fill.warm { background: #f5a623; } .ge-stats .fill.hot { background: #ef4444; }
     .ge-stats .pct { color: var(--text, #e7e9ee); text-align: right; font-weight: 600; }
     .ge-stats .extra.warm { color: #f5a623; } .ge-stats .extra.hot { color: #ef4444; font-weight: 600; }
-    .ge-stats .row.io { grid-template-columns: 38px 36px 30px auto; }
+    .ge-stats .row.io { grid-template-columns: 54px 36px 30px auto; }
     .ge-stats .fill.idle { background: var(--muted, #8b93a7); } .ge-stats .fill.low { background: #22c55e; }
     .ge-stats .fill.busy { background: #eab308; }
     .ge-stats [data-row="cpu"] { grid-area: 1 / 1; } .ge-stats [data-row="gpu"] { grid-area: 1 / 2; } .ge-stats [data-row="read"] { grid-area: 1 / 3; }
@@ -33,8 +33,7 @@
   // Each row has its own cell, so one that can't be read leaves a gap instead of moving the others. READ and WRITE are
   // a third column, which only exists while they show.
   const rows = ["cpu", "gpu", "read", "ram", "disk", "write"];
-  const scale = "The bar fills from 64 KB/s to 2 GB/s: grey under 1 MB/s, green, yellow from 100 MB/s, red from 500 MB/s.";
-  const io = { read: `Read from all the disks together. ${scale}`, write: `Written to all the disks together. ${scale}` };
+  const io = { read: true, write: true };
   let panel = null;
 
   const ensure = () => {
@@ -55,7 +54,6 @@
       row.className = io[id] ? "row io none" : "row none";
       row.dataset.row = id;
       row.innerHTML = `<span class="label">${id.toUpperCase()}</span><span class="bar"><span class="fill"></span></span><span class="pct"></span><span class="extra"></span>`;
-      if (io[id]) row.title = io[id];
       panel.appendChild(row);
     }
     brand.after(panel);
@@ -104,35 +102,42 @@
     return [(mb / 1024).toFixed(1), "GB/s"];
   };
 
-  // A speed has no 100%, so its bar is on a log scale, where everyday activity shows as well as a game loading: empty at
-  // 64 KB/s, a quarter at 1 MB/s, half at 10 MB/s, full at 2 GB/s. Grey is idle (under 1 MB/s), then green, yellow from
-  // 100 MB/s and red from 500 MB/s.
+  // READ and WRITE are the running game's drive (with none running, the Windows drive), named in their labels. The bar
+  // is how close the drive is to maxed out: its speed now as a share of the fastest that disk has been seen to go (pct,
+  // from the app). Grey while idle (under 1 MB/s), then green, yellow from 70%, red from 90%; a sliver stays visible
+  // while it's busy at all.
   const MB = 1024 * 1024;
-  const rateFill = (bps) => Math.max(0, Math.min(100, (Math.log2(Math.max(bps, 1)) - 16) / 15 * 100));
-  const rateLevel = (bps) => bps >= 500 * MB ? "hot" : bps >= 100 * MB ? "busy" : bps >= MB ? "low" : "idle";
+  const rateLevel = (bps, pct) => bps < MB ? "idle" : pct >= 90 ? "hot" : pct >= 70 ? "busy" : "low";
 
-  const setRate = (id, bps) => {
+  const setRate = (id, s) => {
     const row = panel.querySelector(`[data-row="${id}"]`);
+    const bps = s[`disk_${id}_bps`], pct = s[`disk_${id}_pct`] ?? 0, peak = s[`disk_${id}_peak_bps`];
     row.classList.toggle("none", bps == null);
     if (bps == null) return;
     const fill = row.querySelector(".fill");
-    fill.style.width = `${rateFill(bps)}%`;
-    fill.className = `fill ${rateLevel(bps)}`;
+    fill.style.width = `${Math.max(pct, bps >= MB ? 3 : 0)}%`;
+    fill.className = `fill ${rateLevel(bps, pct)}`;
     const [number, unit] = speed(bps);
+    row.querySelector(".label").textContent = `${s.io_drive} ${id.toUpperCase()}`;
     row.querySelector(".pct").textContent = number;
     row.querySelector(".extra").textContent = unit;
+    const whose = s.io_game ? `${s.io_game}'s drive` : "the Windows drive (no game running)";
+    const doing = id === "read" ? ["Reading", "read"] : ["Writing", "written"];
+    const active = s.disk_active_pct == null ? "" : ` Busy ${s.disk_active_pct}% of the time (Task Manager's "Active time").`;
+    row.title = `${s.io_drive} is ${whose}. ${doing[0]} ${number} ${unit}: ${pct}% of the fastest this disk has ${doing[1]}`
+      + ` (${speed(peak).join(" ")}).${active} Grey when idle, green, yellow from 70%, red from 90%.`;
   };
 
   chrome.webview.addEventListener("message", (e) => {
     const s = e.data;
     if (s?.type !== "ge-stats" || !ensure()) return;
-    panel.title = "This PC: CPU and GPU use with their temperatures, memory, the Windows drive, and how fast the disks read and write";
+    panel.title = "This PC: CPU and GPU use with their temperatures, memory, the Windows drive, and how hard the game's drive reads and writes";
     setRow("cpu", s.cpu_pct, temp(s.cpu_temp_c), s.cpu_temp_c == null ? "" : level(s.cpu_temp_c, 75, 85));
     setRow("gpu", s.gpu_pct, temp(s.gpu_temp_c), s.gpu_temp_c == null ? "" : level(s.gpu_temp_c, 75, 83));
     setRow("ram", s.mem_pct, gb(s.mem_used_gb, s.mem_total_gb));
     setRow("disk", s.disk_pct, gb(s.disk_used_gb, s.disk_total_gb));
-    setRate("read", s.disk_read_bps);
-    setRate("write", s.disk_write_bps);
+    setRate("read", s);
+    setRate("write", s);
     fit();
   });
 })();

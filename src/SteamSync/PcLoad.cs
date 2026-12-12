@@ -120,7 +120,7 @@ internal sealed class PcLoad : IDisposable
     }
 
     /// <summary>The running game whose window has the focus (the foreground window's process is one of its), or null.</summary>
-    private static RunningGame? FocusedGame(IReadOnlyList<RunningGame> games)
+    internal static RunningGame? FocusedGame(IReadOnlyList<RunningGame> games)
     {
         var window = GetForegroundWindow();
         if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out var pid) == 0) return null;
